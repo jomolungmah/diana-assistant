@@ -1,13 +1,13 @@
 ---
 id: 10
 title: CLI channel (chat REPL, streaming, confirm prompts, main wiring)
-status: verify
+status: done
 deps: [2, 3, 6, 8, 9]
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 4189651
+evidence: verifier PASSED: 7/7 REPL tests, race clean, make build, verbatim smoke AC x2, unset-key AC, repo-wide suite green, no deps added, API-key non-leakage confirmed
 ---
 
 ## Spec
@@ -42,3 +42,6 @@ Files: `internal/cli/repl.go`, `internal/cli/repl_test.go`, `cmd/diana/main.go`.
 - 2026-12-14: reviewer APPROVED (2 nits, 0 blockers; all 5 deviations verified sound — notably: agent pkg truly has no constructor, config.Load truly MkdirAlls data+workspace dirs, and the chmod-based confirm test is STRONGER proof than the spec's sudo example. Known limitation recorded (nit 1): bufio.Scanner 64KB default — a >64KB single input line exits the session with an error; out of spec, deferred. Nit 2 (weak 'yes'-path assertion) is compensated by the 0777 mode assertion — no action)
 - 2026-12-14: status review -> verify
 - 2026-12-14: verifier dispatched (reviewer had no shell; mechanical gates + smoke ACs + sudo-tier discrepancy check are on verifier)
+- 2026-12-14: verifier PASSED: 7 REPL tests (AC a-e + empty-line), race clean, smoke AC verbatim x2 exit 0 (stale-DB idempotent), unset-key AC exit 1 w/ DIANA_API_KEY stderr, repo-wide 9 packages green, scope clean, cfg.APIKey reaches model.New only. Sudo-tier discrepancy resolved: sudo is CONFIRM tier (ruleSudo in matchConfirmSegment, guard.go:362-364) — task-10 reviewer's deviation-3 note inaccurate, record-only, no diff impact
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 4189651; verify -> done
