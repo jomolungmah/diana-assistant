@@ -1,13 +1,13 @@
 ---
 id: 5
 title: Tier-2 memory store (SQLite WAL + FTS5)
-status: verify
+status: done
 deps: [1]
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 2a7bdb8
+evidence: verifier PASSED: 9/9 tests incl. FTS sync + integrity-check, CGO_ENABLED=0 green, race clean, modernc.org/sqlite v1.64.0 direct, bound MATCH param
 ---
 
 ## Spec
@@ -45,3 +45,6 @@ Files: `internal/store/store.go`, `internal/store/store_test.go`.
 - 2026-12-14: re-review round 2/3 APPROVED (0 findings; triggers canonical, 4 tests non-vacuous, no regressions)
 - 2026-12-14: status review -> verify
 - 2026-12-14: verifier dispatched
+- 2026-12-14: verifier PASSED: 9/9 tests, CGO_ENABLED=0 green, race clean, dep confirmed
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 2a7bdb8 (2 review rounds: trigger fix); verify -> done
