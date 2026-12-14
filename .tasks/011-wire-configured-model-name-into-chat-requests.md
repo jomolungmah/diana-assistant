@@ -1,13 +1,13 @@
 ---
 id: 11
 title: Wire configured model name into chat requests
-status: verify
+status: done
 deps: []
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 5f758b7
+evidence: verifier PASSED: ModelName stamped on every ChatRequest (only construction site), empty-ModelName guard fails locally w/o model call, main wires cfg.Model, live smoke vs localhost:8080/Qwen4-35B-A3B returned a real reply
 ---
 
 ## Spec
@@ -39,3 +39,6 @@ Fix (design pinned by lead):
 - 2026-12-14: reviewer APPROVED (0 findings; guard ordering, wiring, test non-vacuity, completeness grep, scope all verified by reading)
 - 2026-12-14: status review -> verify
 - 2026-12-14: verifier dispatched (incl. live smoke against user's localhost:8080 endpoint)
+- 2026-12-14: verifier PASSED: 13/13 agent tests, repo-wide green, race clean, scope frozen (internal/model + go.mod + repl.go untouched), LIVE SMOKE against user endpoint: assistant replied 'ok', exit 0, no 404
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 5f758b7; blocked episode (scope-vs-AC contradiction) resolved by lead authorization, recorded above; verify -> done
