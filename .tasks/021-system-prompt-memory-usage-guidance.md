@@ -1,13 +1,13 @@
 ---
 id: 21
 title: System prompt: memory usage guidance
-status: backlog
+status: done
 deps: []
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 341aa1f
+evidence: verifier PASSED: AC1-AC5 literal runs + full gates (12/12 pkgs, race x2 fresh uncached, CGO_ENABLED=0 build, lint clean, go.mod/go.sum byte-identical); independent three-way byte-exactness: spec fence == prompt.go const == test literal, all 1184 bytes sha256 a8801e5c04eb4b7ed50b709a7e09b63e458e104f33863ba9afc22e7b2861d1a6, cmp IDENTICAL x3, non-ASCII sweep = 7x U+2014 only, no trailing whitespace/CR; reviewer APPROVED (0 blocker/major; 2 spec-level nits)
 ---
 
 ## Spec
@@ -93,4 +93,9 @@ Pinned design:
 ## Log
 
 - 2026-12-14: created by planner from user report (agent fumbles memory tool use: BuildSystemPrompt carries ZERO memory guidance — no tier-1 vs tier-2 rules for the small local model). Spec pins the exact guidance text (every claim verified against internal/tools/memory.go + agent.go + internal/memory/store.go + main.go), placement inside the "## Memory" section before the snapshot, and a byte-exact test with an independent literal copy. Independent of 020 (different packages).
-
+- 2026-12-14: status backlog -> ready
+- 2026-12-14: status ready -> in_progress
+- 2026-12-14: status in_progress -> review
+- 2026-12-14: status review -> verify
+- 2026-12-14: status verify -> done
+- 2026-12-14: pipeline close: builder DONE (2 files, +81/-2, zero deviations; guidance text extracted programmatically from spec fence, not retyped). reviewer APPROVED (byte-exactness three-way zero drift: U+2014-only non-ASCII, ASCII quotes, exact \n\n paragraph structure, correct bounds; non-vacuity confirmed — independent literal catches paraphrase/misplacement/separator bugs, []Tool{} forces guidance-only content; claim-accuracy sweep: all 7 riskiest claims SUPPORTED vs code; deleted-line audit: only the 2 sanctioned doc-comment replacements). verifier PASSED (AC1-AC5 literal; independent sha256 three-way 1184 bytes identical; gates green with fresh race runs; watch-items: guidance/snapshot separator present at prompt.go:36, gofmt clean, both prompt tests coexist PASS). NIT recorded for any FUTURE prompt-text revision: guidance line 'Search never shows a full body' is mechanism-true (no read-back path exists) but for bodies <=120 runes the excerpt passes through untruncated — string is byte-pinned, untouched in 021. Committed 341aa1f. TASK 21 DONE.
