@@ -8,9 +8,11 @@ import (
 // The SSE event vocabulary, pinned so extensions do not break
 // existing clients: NEW event names only; the frame shapes are
 // frozen. 016 emits connected/delta/done/error; 017 adds confirm (the
-// shell confirmation question) and tool (one tool-activity feed line)
-// with the shapes pinned below; 018 (memory browser) may extend the
-// vocabulary further.
+// shell confirmation question) and tool (one tool-activity feed line);
+// 018 adds render (the parsed-markdown document of a successful turn,
+// emitted before done only when the reply is not plain text). The 018
+// memory browser deliberately did NOT extend the vocabulary: it is a
+// per-request JSON route (GET /memory), not a broadcast event.
 const (
 	// eventConnected is the connect handshake frame; data is {}.
 	eventConnected = "connected"
@@ -26,6 +28,10 @@ const (
 	eventConfirm = "confirm"
 	// eventTool is one tool-activity feed line; data is {"text": "..."}.
 	eventTool = "tool"
+	// eventRender is the parsed-markdown document of a successful
+	// turn's reply; data is {"blocks":[...]}. Emitted BEFORE done and
+	// only when the reply is not plain text (runTurn's skip rule).
+	eventRender = "render"
 )
 
 // deltaPayload is the data of a delta frame. Text is JSON-escaped by
@@ -110,6 +116,14 @@ func confirmFrame(command, rule, reason string) []byte {
 // only.
 func toolFrame(text string) []byte {
 	return encodeFrame(eventTool, toolPayload{Text: text})
+}
+
+// renderFrame is the parsed-markdown document of a successful turn's
+// reply: data {"blocks":[...]} — the block payload types live in
+// markdown.go. No markup ever crosses the wire: the client rebuilds
+// the bubble with createElement + textContent (app.js).
+func renderFrame(blocks []any) []byte {
+	return encodeFrame(eventRender, renderPayload{Blocks: blocks})
 }
 
 // subChanCap is the per-subscriber frame buffer. Single-user

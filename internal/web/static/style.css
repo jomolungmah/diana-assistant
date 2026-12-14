@@ -201,3 +201,139 @@ header h1 {
 #chat-send:not(:disabled):hover {
   background: #3a5a85;
 }
+
+/* 018: markdown rendering inside reply bubbles. .bubble keeps
+   white-space: pre-wrap (line-preserving paragraphs — limitation 4)
+   and overflow-wrap: anywhere by inheritance, so these rules only
+   shape the rendered elements' margins and appearance. */
+
+.bubble > :first-child {
+  margin-top: 0;
+}
+
+.bubble > :last-child {
+  margin-bottom: 0;
+}
+
+.bubble h1,
+.bubble h2,
+.bubble h3,
+.bubble h4,
+.bubble h5,
+.bubble h6 {
+  margin: 0.75rem 0 0.25rem;
+  line-height: 1.3;
+}
+
+.bubble h1 {
+  font-size: 1.3rem;
+}
+
+.bubble h2 {
+  font-size: 1.15rem;
+}
+
+.bubble h3 {
+  font-size: 1.05rem;
+}
+
+.bubble h4,
+.bubble h5,
+.bubble h6 {
+  font-size: 1rem;
+}
+
+.bubble p {
+  margin: 0.25rem 0;
+}
+
+.bubble pre {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: #101014;
+  border: 1px solid #2a2a33;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+}
+
+.bubble code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  background: #101014;
+  border-radius: 0.25rem;
+  padding: 0 0.25rem;
+}
+
+.bubble pre code {
+  background: none;
+  padding: 0;
+}
+
+.bubble ul,
+.bubble ol {
+  margin: 0.25rem 0;
+  padding-left: 1.5rem;
+}
+
+.bubble li {
+  margin: 0.1rem 0;
+}
+
+.bubble a {
+  color: #7aa2d8;
+}
+
+/* 018: the memory browser panel — toggled from the header button. */
+
+.memory-toggle {
+  margin: 0.25rem 0 0.5rem;
+  padding: 0.35rem 0.9rem;
+  border: none;
+  border-radius: 0.5rem;
+  background: #3a3a46;
+  color: #e8e8ec;
+  font: inherit;
+  cursor: pointer;
+}
+
+.memory-toggle:hover {
+  background: #4a4a58;
+}
+
+.memory-panel {
+  padding: 0.75rem 0;
+  border-top: 1px solid #2a2a33;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.memory-panel[hidden] {
+  display: none;
+}
+
+.memory-file {
+  margin-bottom: 0.75rem;
+}
+
+.memory-file h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.9rem;
+}
+
+.memory-file pre {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: #1d1d26;
+  border: 1px solid #2a2a33;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.memory-error {
+  margin: 0;
+  color: #f0b4bc;
+}

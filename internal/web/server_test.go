@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"diana/internal/agent"
+	"diana/internal/memory"
 	"diana/internal/model"
 	"diana/internal/shell"
 	"diana/internal/tools"
@@ -998,5 +999,236 @@ func TestConfirmTurnLock(t *testing.T) {
 	resp = postChat(t, ts.URL, "again")
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("fresh POST /chat after answering = %d, want 202", resp.StatusCode)
+	}
+}
+
+// markdownStubModel is the markdown test double for agent.Model — the
+// 017 "stubModel stays content-only" precedent: instead of changing
+// the content-only stubModel, a NEW fake streams the pinned markdown
+// document as TWO deltas ("## Hi\n" + "**bold**") in ONE iteration,
+// no tool calls — the exact input of TestRenderFrameAfterMarkdownTurn.
+type markdownStubModel struct{}
+
+// Stream implements agent.Model: the two pinned markdown deltas, one
+// iteration, then success.
+func (m *markdownStubModel) Stream(ctx context.Context, req model.ChatRequest, onDelta func(model.Delta) error) error {
+	for _, c := range []string{"## Hi\n", "**bold**"} {
+		if err := onDelta(model.Delta{Content: c}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// newMemoryTestServer builds a Server with the tier-1 memory store
+// bound over a fresh t.TempDir() (the BindMemory additive pattern —
+// New's signature is unchanged) and starts it on a real httptest
+// listener, returning both the server and the store's directory so
+// tests can seed files (or leave the dir empty). The caller does not
+// close it: t.Cleanup does.
+func newMemoryTestServer(t *testing.T, stub agent.Model) (*httptest.Server, string) {
+	t.Helper()
+	dir := t.TempDir()
+	srv := New(newTestAgent(stub), 0, "")
+	srv.BindMemory(memory.New(dir))
+	ts := httptest.NewServer(srv.handler())
+	t.Cleanup(ts.Close)
+	return ts, dir
+}
+
+// TestRenderFrameAfterMarkdownTurn pins the 018 render e2e ordering:
+// the subscriber receives the two RAW deltas ("## Hi\n" then
+// "**bold**"), then the render frame with the EXACT parsed document
+// bytes, then done — render STRICTLY before done, done terminal. The
+// render payload parses the content ACCUMULATED across the deltas
+// (runTurn's strings.Builder), not any single delta.
+func TestRenderFrameAfterMarkdownTurn(t *testing.T) {
+	// newTestServer is frozen on *stubModel, so the markdown turn's
+	// server is built the same way (New → handler → httptest).
+	srv := New(newTestAgent(&markdownStubModel{}), 0, "")
+	ts := httptest.NewServer(srv.handler())
+	t.Cleanup(ts.Close)
+	br := sseStream(t, ts.URL)
+
+	resp := postChat(t, ts.URL, "hi")
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /chat = %d, want 202", resp.StatusCode)
+	}
+	name, data := readEvent(t, br)
+	assertEvent(t, name, data, eventDelta, `{"text":"## Hi\n"}`)
+	name, data = readEvent(t, br)
+	assertEvent(t, name, data, eventDelta, `{"text":"**bold**"}`)
+	name, data = readEvent(t, br)
+	assertEvent(t, name, data, eventRender,
+		`{"blocks":[{"type":"heading","level":2,"spans":[{"type":"text","text":"Hi"}]},{"type":"paragraph","spans":[{"type":"bold","text":"bold"}]}]}`)
+	name, data = readEvent(t, br)
+	assertEvent(t, name, data, eventDone, "{}")
+}
+
+// TestRenderSkipPlain pins the skip rule's wire effect: a plain
+// single-paragraph reply ("ok") broadcasts delta then done
+// IMMEDIATELY — no render frame in between. A stray render would
+// surface at the second read (render strictly precedes done), so
+// this is mechanically sound.
+func TestRenderSkipPlain(t *testing.T) {
+	ts := newTestServer(t, &stubModel{responses: []stubResponse{
+		{chunks: []string{"ok"}},
+	}})
+	br := sseStream(t, ts.URL)
+
+	resp := postChat(t, ts.URL, "hi")
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /chat = %d, want 202", resp.StatusCode)
+	}
+	name, data := readEvent(t, br)
+	assertEvent(t, name, data, eventDelta, `{"text":"ok"}`)
+	name, data = readEvent(t, br)
+	assertEvent(t, name, data, eventDone, "{}")
+}
+
+// TestMemoryEndpointOK: seeded tier-1 files are served verbatim — 200
+// with "application/json; charset=utf-8" and the body exactly
+// `{"profile":"alpha","notes":"beta"}` (field order: profile, notes).
+func TestMemoryEndpointOK(t *testing.T) {
+	ts, dir := newMemoryTestServer(t, &stubModel{})
+	if err := os.WriteFile(filepath.Join(dir, "profile.md"), []byte("alpha"), 0o644); err != nil {
+		t.Fatalf("seeding profile.md: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "memory.md"), []byte("beta"), 0o644); err != nil {
+		t.Fatalf("seeding memory.md: %v", err)
+	}
+
+	resp, err := http.Get(ts.URL + "/memory")
+	if err != nil {
+		t.Fatalf("GET /memory: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /memory = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want %q", ct, "application/json; charset=utf-8")
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != `{"profile":"alpha","notes":"beta"}` {
+		t.Errorf("body = %q, want %q", body, `{"profile":"alpha","notes":"beta"}`)
+	}
+}
+
+// TestMemoryEndpointMissing: an empty store dir is NOT an error — a
+// missing file contributes an empty string (memory.Load contract), so
+// the body is exactly `{"profile":"","notes":""}`.
+func TestMemoryEndpointMissing(t *testing.T) {
+	ts, _ := newMemoryTestServer(t, &stubModel{})
+
+	resp, err := http.Get(ts.URL + "/memory")
+	if err != nil {
+		t.Fatalf("GET /memory: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /memory = %d, want 200", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != `{"profile":"","notes":""}` {
+		t.Errorf("body = %q, want %q", body, `{"profile":"","notes":""}`)
+	}
+}
+
+// TestMemoryEndpointMethod: POST /memory → 405 — the /chat 405
+// precedent (the method pattern rejects it; the browser is read-only
+// by construction). DEVIATION (reported with evidence): the spec's
+// "empty body" claim is wrong for this toolchain — Go 1.26.4's
+// ServeMux writes "Method Not Allowed\n" as the 405 body for
+// method-pattern mismatches (probed: POST /chat and /confirm reach
+// their handlers because POST matches; GET /chat's 405 — which
+// TestChatValidation asserts as STATUS ONLY — carries the same body).
+// The route shape is pinned (method pattern, spec item 5), so the
+// body is the mux's, not the handler's; this test pins the actual
+// bytes.
+func TestMemoryEndpointMethod(t *testing.T) {
+	ts, _ := newMemoryTestServer(t, &stubModel{})
+
+	resp, err := http.Post(ts.URL+"/memory", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("POST /memory: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /memory = %d, want 405", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != "Method Not Allowed\n" {
+		t.Errorf("405 body = %q, want %q", body, "Method Not Allowed\n")
+	}
+}
+
+// TestMemoryEndpointUnbound: a server WITHOUT BindMemory (test-only —
+// runServe binds before Listen) answers 503 with the fixed string —
+// the confirmer's nil-case reasoning mirrored.
+func TestMemoryEndpointUnbound(t *testing.T) {
+	ts := newTestServer(t, &stubModel{})
+
+	resp, err := http.Get(ts.URL + "/memory")
+	if err != nil {
+		t.Fatalf("GET /memory: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("GET /memory (unbound) = %d, want 503", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want %q", ct, "text/plain; charset=utf-8")
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != "memory browser is unavailable" {
+		t.Errorf("body = %q, want %q", body, "memory browser is unavailable")
+	}
+}
+
+// TestMemoryEndpointLoadError: the store is rooted at a REGULAR FILE
+// instead of a directory, so the Join'd profile.md read fails ENOTDIR
+// — a mechanically induced real I/O failure (no flakiness), answering
+// 500 with the fixed string. (Missing files are empty, not errors;
+// only a genuine read failure reaches this path.)
+func TestMemoryEndpointLoadError(t *testing.T) {
+	notADir := filepath.Join(t.TempDir(), "regular-file")
+	if err := os.WriteFile(notADir, []byte("x"), 0o644); err != nil {
+		t.Fatalf("seeding regular file: %v", err)
+	}
+	srv := New(newTestAgent(&stubModel{}), 0, "")
+	srv.BindMemory(memory.New(notADir))
+	ts := httptest.NewServer(srv.handler())
+	t.Cleanup(ts.Close)
+
+	resp, err := http.Get(ts.URL + "/memory")
+	if err != nil {
+		t.Fatalf("GET /memory: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("GET /memory (load error) = %d, want 500", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want %q", ct, "text/plain; charset=utf-8")
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != "memory browser failed to load" {
+		t.Errorf("body = %q, want %q", body, "memory browser failed to load")
 	}
 }

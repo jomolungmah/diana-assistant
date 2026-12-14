@@ -182,3 +182,46 @@ func TestHubFullSubscriberDropsFrames(t *testing.T) {
 		// Expected: the dropped frame never landed.
 	}
 }
+
+// TestEncodeFrameRenderExactBytes pins the 018 render frame shape
+// byte-for-byte: renderFrame of one paragraph carrying text span "hi"
+// encodes to exactly
+// `event: render\ndata: {"blocks":[{"type":"paragraph","spans":[{"type":"text","text":"hi"}]}]}\n\n`
+// — the payload fields marshal in DECLARATION order (the
+// confirmPayload precedent above).
+func TestEncodeFrameRenderExactBytes(t *testing.T) {
+	blocks := []any{paragraphPayload{
+		Type:  blockParagraph,
+		Spans: []any{spanPayload{Type: spanText, Text: "hi"}},
+	}}
+	got := string(renderFrame(blocks))
+	want := "event: render\ndata: {\"blocks\":[{\"type\":\"paragraph\",\"spans\":[{\"type\":\"text\",\"text\":\"hi\"}]}]}\n\n"
+	if got != want {
+		t.Errorf("renderFrame(...) = %q,\n want %q", got, want)
+	}
+}
+
+// TestEncodeFrameFieldOrder pins the payload field ORDER (Go marshals
+// struct fields in declaration order, markdown.go): a heading carries
+// level BEFORE spans, and a link span carries href AFTER text.
+func TestEncodeFrameFieldOrder(t *testing.T) {
+	blocks := []any{
+		headingPayload{
+			Type:  blockHeading,
+			Level: 2,
+			Spans: []any{spanPayload{Type: spanText, Text: "Hi"}},
+		},
+		paragraphPayload{
+			Type:  blockParagraph,
+			Spans: []any{linkPayload{Type: spanLink, Text: "x", Href: "https://ok"}},
+		},
+	}
+	got := string(renderFrame(blocks))
+	want := "event: render\ndata: {\"blocks\":[" +
+		"{\"type\":\"heading\",\"level\":2,\"spans\":[{\"type\":\"text\",\"text\":\"Hi\"}]}," +
+		"{\"type\":\"paragraph\",\"spans\":[{\"type\":\"link\",\"text\":\"x\",\"href\":\"https://ok\"}]}" +
+		"]}\n\n"
+	if got != want {
+		t.Errorf("renderFrame(...) = %q,\n want %q", got, want)
+	}
+}

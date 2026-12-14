@@ -10,6 +10,7 @@ import (
 
 	"diana/internal/agent"
 	"diana/internal/config"
+	"diana/internal/memory"
 	"diana/internal/web"
 )
 
@@ -30,17 +31,21 @@ func serveRequested(args []string) bool {
 // cfg.WebBind), signals readiness on stdout — only AFTER a successful
 // Listen, the 016 F2 fix — and serves until SIGINT or SIGTERM. Binding
 // and the hook assignment happen before Listen: no traffic exists yet.
+// 018: it also binds the tier-1 memory store (srv.BindMemory) behind
+// the read-only /memory browser — the same bind-before-Listen
+// guarantee.
 // It touches ONLY cfg.WebPort/cfg.WebBind — the API key never reaches
 // internal/web (conf carries no secrets either). ag.OnToolUse is wired
 // HERE, not in main.go: the web handler needs the server's unexported
 // hub, so it can only be a Server method value, and runServe is the
 // only place holding both ag and srv.
-func runServe(cfg config.Config, ag *agent.Agent, conf *web.Confirmer) error {
+func runServe(cfg config.Config, ag *agent.Agent, conf *web.Confirmer, tier1 *memory.Store) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	srv := web.New(ag, cfg.WebPort, cfg.WebBind)
 	srv.BindConfirmer(conf)
+	srv.BindMemory(tier1)
 	ag.OnToolUse = srv.ToolUse
 
 	addr := web.Addr(cfg.WebPort, cfg.WebBind)

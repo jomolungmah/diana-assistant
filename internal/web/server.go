@@ -15,6 +15,7 @@ package web
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"diana/internal/agent"
+	"diana/internal/memory"
 	"diana/internal/model"
 )
 
@@ -93,6 +95,11 @@ type Server struct {
 	// a pending confirmation, so POST /confirm answers 409 — which
 	// is truthful.
 	confirmer *Confirmer
+	// memory is the tier-1 store behind the read-only memory
+	// browser (GET /memory); set via BindMemory before the server
+	// listens (runServe's guarantee). Nil until bound: GET /memory
+	// answers 503 — which is truthful.
+	memory *memory.Store
 }
 
 // New builds a Server around ag listening on Addr(port, bind). The
@@ -113,6 +120,15 @@ func New(ag *agent.Agent, port int, bind string) *Server {
 func (s *Server) BindConfirmer(c *Confirmer) {
 	s.confirmer = c
 	c.bind(s.hub)
+}
+
+// BindMemory wires the tier-1 store m to this server for the
+// read-only memory browser (GET /memory, 018). runServe calls it
+// once, BEFORE Listen — the BindConfirmer precedent: New's signature
+// must not change (newTestServer calls New directly), and an unbound
+// server answers 503, which is truthful.
+func (s *Server) BindMemory(m *memory.Store) {
+	s.memory = m
 }
 
 // Serve serves ln until ctx is done, then shuts down gracefully:
@@ -151,7 +167,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 // handler builds the HTTP surface (the exact contract pinned by the
 // spec): GET / serves the page, GET /static/* serves the vendored
 // assets, GET /events is the SSE stream, POST /chat starts a turn,
-// POST /confirm answers a pending shell confirmation.
+// POST /confirm answers a pending shell confirmation, GET /memory
+// serves the tier-1 memory files (018).
 func (s *Server) handler() http.Handler {
 	staticFS, err := fs.Sub(embedFS, "static")
 	if err != nil {
@@ -169,6 +186,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /events", s.handleEvents)
 	mux.HandleFunc("POST /chat", s.handleChat)
 	mux.HandleFunc("POST /confirm", s.handleConfirm)
+	mux.HandleFunc("GET /memory", s.handleMemory)
 	return mux
 }
 
@@ -274,6 +292,50 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// memorySnapshot is the JSON body of GET /memory: the RAW contents
+// of the two tier-1 files (NOT memory.Store.Render's system-prompt
+// format), field names mirroring memory.Snapshot's fields and
+// marshalled in that declaration order (profile, then notes).
+type memorySnapshot struct {
+	Profile string `json:"profile"`
+	Notes   string `json:"notes"`
+}
+
+// handleMemory serves the tier-1 memory browser (018): the raw
+// contents of profile.md and memory.md as JSON. The handler takes
+// ZERO user input — no query, no path, no body parameters — and the
+// memory package's FileID enum means there is no path-traversal
+// surface at all; it calls Load ONLY, never a write method (the
+// read-only browser). Unbound server (test-only — runServe binds
+// before Listen): 503, mirroring the confirmer's nil-case reasoning.
+// Load error (real I/O failure only — missing files are empty, not
+// errors): 500 with a fixed string — the path is near-unreachable
+// (config.Load creates the data dir itself) and no logging surface
+// exists to make detail actionable (recorded limitation 9).
+func (s *Server) handleMemory(w http.ResponseWriter, _ *http.Request) {
+	if s.memory == nil {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprint(w, "memory browser is unavailable")
+		return
+	}
+	snap, err := s.memory.Load()
+	if err != nil {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Fprint(w, "memory browser failed to load")
+		return
+	}
+	b, err := json.Marshal(memorySnapshot{Profile: snap.Profile, Notes: snap.Notes})
+	if err != nil {
+		// Unreachable: the payload carries string fields only
+		// (the encodeFrame precedent degrades rather than panics).
+		b = []byte("null")
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Write(b)
+}
+
 // runTurn runs one agent turn on the goroutine handleChat started;
 // turnMu is held until it returns. The turn runs on
 // context.Background(): an SSE disconnect NEVER cancels a running
@@ -283,7 +345,16 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 func (s *Server) runTurn(msg string) {
 	defer s.turnMu.Unlock()
 
+	// 018: the streamed content is accumulated here (NOT from Run's
+	// return value, which is last-iteration-only for multi-iteration
+	// turns — agent.go's content resets per iteration) so the render
+	// frame parses exactly what the bubble shows. The write happens
+	// BEFORE the empty-check: an empty write is a no-op, so this is
+	// equivalent to post-skip accumulation.
+	var sb strings.Builder
+
 	onDelta := func(d model.Delta) error {
+		sb.WriteString(d.Content)
 		if d.Content == "" {
 			return nil // empty deltas are skipped (repl.go precedent)
 		}
@@ -296,6 +367,14 @@ func (s *Server) runTurn(msg string) {
 	if _, err := s.Agent.Run(context.Background(), msg, onDelta); err != nil {
 		s.hub.broadcast(errorFrame(err.Error()))
 		return
+	}
+	// 018: the reply's accumulated text is parsed and rendered into
+	// the bubble BEFORE done (done stays the terminal frame). The
+	// skip rule keeps plain-text turns byte-identical: every 016/017
+	// stub reply is one plain paragraph, so no render frame ever
+	// fires for them.
+	if blocks := parseMarkdown(sb.String()); needsRender(blocks) {
+		s.hub.broadcast(renderFrame(blocks))
 	}
 	s.hub.broadcast(doneFrame())
 }

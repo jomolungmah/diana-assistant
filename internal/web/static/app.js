@@ -168,6 +168,186 @@
     currentBubble = null;
   });
 
+  // 018: the render event replaces the current reply bubble with the
+  // server-parsed markdown document. It arrives BEFORE done in the
+  // same turn (render strictly precedes done), so in the normal flow
+  // currentBubble is the bubble the deltas built. The null guard
+  // covers the SSE reconnect/drop edge: a client that reconnects
+  // mid-turn may see a render frame before any delta — in that case
+  // there is no bubble to rebuild and nothing is done. Defensive
+  // style like the delta/tool listeners: a parse failure or an
+  // unknown block/span type (or any field off the pinned shape)
+  // means do NOTHING — the raw bubble stays, never throw. The
+  // listener never touches #status (#status tracks connection state
+  // only — 016 discipline). Every node is createElement'd and every
+  // string set via textContent (zero HTML-markup insertion — grep-pinned).
+  es.addEventListener("render", function (event) {
+    var parsed;
+    try {
+      parsed = JSON.parse(event.data);
+    } catch (e) {
+      return; // raw bubble stays
+    }
+    if (!validRenderPayload(parsed)) {
+      return; // raw bubble stays
+    }
+    if (!currentBubble) {
+      return; // reconnect edge: no bubble was ever started
+    }
+    currentBubble.textContent = "";
+    for (var i = 0; i < parsed.blocks.length; i++) {
+      var block = parsed.blocks[i];
+      var el;
+      switch (block.type) {
+        case "paragraph":
+          el = buildSpans("p", block.spans);
+          break;
+        case "heading":
+          el = buildSpans("h" + block.level, block.spans);
+          break;
+        case "code":
+          el = document.createElement("pre");
+          var codeEl = document.createElement("code");
+          codeEl.textContent = block.text;
+          el.appendChild(codeEl);
+          break;
+        case "list":
+          el = document.createElement(block.ordered ? "ol" : "ul");
+          for (var j = 0; j < block.items.length; j++) {
+            el.appendChild(buildSpans("li", block.items[j]));
+          }
+          break;
+      }
+      currentBubble.appendChild(el);
+    }
+  });
+
+  // validRenderPayload checks the payload against the pinned render
+  // shape before anything is rebuilt: blocks an array of the four
+  // known block types with well-formed fields, list items arrays of
+  // well-formed spans, every span one of the five known types with a
+  // string text (links additionally a string href). Anything else is
+  // rejected whole — the raw bubble stays.
+  function validRenderPayload(parsed) {
+    if (!parsed || !Array.isArray(parsed.blocks)) {
+      return false;
+    }
+    for (var i = 0; i < parsed.blocks.length; i++) {
+      var block = parsed.blocks[i];
+      if (!block || typeof block !== "object") {
+        return false;
+      }
+      switch (block.type) {
+        case "paragraph":
+          if (!validSpans(block.spans)) {
+            return false;
+          }
+          break;
+        case "heading":
+          if (typeof block.level !== "number" || block.level < 1 || block.level > 6) {
+            return false;
+          }
+          if (!validSpans(block.spans)) {
+            return false;
+          }
+          break;
+        case "code":
+          if (typeof block.text !== "string") {
+            return false;
+          }
+          break;
+        case "list":
+          if (typeof block.ordered !== "boolean") {
+            return false;
+          }
+          if (!Array.isArray(block.items)) {
+            return false;
+          }
+          for (var j = 0; j < block.items.length; j++) {
+            if (!validSpans(block.items[j])) {
+              return false;
+            }
+          }
+          break;
+        default:
+          return false; // unknown block type
+      }
+    }
+    return true;
+  }
+
+  // validSpans checks one span array (a paragraph/heading's spans or
+  // a list item's spans) against the pinned span shapes.
+  function validSpans(spans) {
+    if (!Array.isArray(spans)) {
+      return false;
+    }
+    for (var i = 0; i < spans.length; i++) {
+      var span = spans[i];
+      if (!span || typeof span !== "object") {
+        return false;
+      }
+      if (typeof span.text !== "string") {
+        return false;
+      }
+      switch (span.type) {
+        case "text":
+        case "code":
+        case "bold":
+        case "italic":
+          break;
+        case "link":
+          if (typeof span.href !== "string") {
+            return false;
+          }
+          break;
+        default:
+          return false; // unknown span type
+      }
+    }
+    return true;
+  }
+
+  // buildSpans creates one element (tag) filled with a span array:
+  // every span becomes a createElement'd node (or a text node) with
+  // its text set via textContent ONLY — never via HTML markup. The href is
+  // set ONLY from a link span's server-validated href (http/https
+  // only, markdown.go); rel is always noopener noreferrer; no target
+  // (same-tab navigation — limitation 11).
+  function buildSpans(tag, spans) {
+    var el = document.createElement(tag);
+    for (var i = 0; i < spans.length; i++) {
+      var span = spans[i];
+      var text = span.text;
+      var node;
+      switch (span.type) {
+        case "text":
+          node = document.createTextNode(text);
+          break;
+        case "code":
+          node = document.createElement("code");
+          node.textContent = text;
+          break;
+        case "bold":
+          node = document.createElement("strong");
+          node.textContent = text;
+          break;
+        case "italic":
+          node = document.createElement("em");
+          node.textContent = text;
+          break;
+        case "link":
+          node = document.createElement("a");
+          node.textContent = text;
+          node.href = span.href;
+          node.rel = "noopener noreferrer";
+          break;
+      }
+      el.appendChild(node);
+    }
+    return el;
+  }
+
   // 017: the confirm event renders the shell confirmation card. The
   // chat input stays ENABLED while a confirm is pending — the 409
   // "a turn is already running" is the established single-flight
@@ -226,4 +406,88 @@
       statusEl.textContent = xhr.responseText;
     }
   });
+
+  // 018: the memory browser — a read-only panel toggled from the
+  // header. The toggle button and the panel are created client-side
+  // (index.html stays untouched — the 017 rule carries): the button
+  // goes into the header after #status (the header has no id;
+  // querySelector by tag matches exactly one), the panel into <main>
+  // between #transcript and #chat-form. EVERY open re-fetches
+  // GET /memory — fresh data, no cache (limitation 8). The response
+  // is JSON with two raw file contents; the panel is rebuilt with
+  // createElement + textContent ONLY (zero HTML-markup insertion — grep-pinned).
+  var headerEl = document.querySelector("header");
+  var memoryToggle = document.createElement("button");
+  memoryToggle.type = "button";
+  memoryToggle.className = "memory-toggle";
+  memoryToggle.textContent = "Memory";
+  memoryToggle.setAttribute("aria-expanded", "false");
+
+  var memoryPanel = document.createElement("section");
+  memoryPanel.className = "memory-panel";
+  memoryPanel.hidden = true;
+
+  memoryToggle.addEventListener("click", function () {
+    var open = memoryPanel.hidden;
+    memoryPanel.hidden = !open;
+    memoryToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      loadMemory();
+    }
+  });
+
+  function loadMemory() {
+    fetch("/memory").then(function (response) {
+      if (!response.ok) {
+        // The server's fixed-string body (503 "memory browser is
+        // unavailable" / 500 "memory browser failed to load").
+        return response.text().then(showMemoryError);
+      }
+      return response.json().then(function (parsed) {
+        clearMemoryPanel(); // rebuild: every open starts from empty
+        if (
+          !parsed ||
+          typeof parsed.profile !== "string" ||
+          typeof parsed.notes !== "string"
+        ) {
+          showMemoryError("the memory request failed");
+          return;
+        }
+        showMemoryFile("profile.md", parsed.profile);
+        showMemoryFile("memory.md", parsed.notes);
+      });
+    }).catch(function () {
+      // Fixed-string precedent (the confirm card's catch above).
+      showMemoryError("the memory request failed");
+    });
+  }
+
+  function clearMemoryPanel() {
+    while (memoryPanel.firstChild) {
+      memoryPanel.removeChild(memoryPanel.firstChild);
+    }
+  }
+
+  function showMemoryError(message) {
+    clearMemoryPanel();
+    var p = document.createElement("p");
+    p.className = "memory-error";
+    p.textContent = message;
+    memoryPanel.appendChild(p);
+  }
+
+  function showMemoryFile(name, contents) {
+    var div = document.createElement("div");
+    div.className = "memory-file";
+    var h3 = document.createElement("h3");
+    h3.textContent = name;
+    div.appendChild(h3);
+    var pre = document.createElement("pre");
+    pre.textContent = contents;
+    div.appendChild(pre);
+    memoryPanel.appendChild(div);
+  }
+
+  headerEl.appendChild(memoryToggle);
+  form.parentElement.insertBefore(memoryPanel, form);
 })();
