@@ -41,7 +41,9 @@ const (
 	DefaultPort = 8787
 	// DefaultBind is the listen address when [web] bind is absent:
 	// loopback only. Note: changing the bind away from 127.0.0.1
-	// exposes an unauthenticated chat + tool surface to the LAN.
+	// exposes an unauthenticated surface to the LAN where a peer can
+	// BOTH chat with diana AND approve/deny shell confirmations
+	// (authorizing arbitrary guarded-command execution).
 	DefaultBind = "127.0.0.1"
 )
 
@@ -55,7 +57,7 @@ var indexTmpl = template.Must(template.ParseFS(embedFS, "index.html"))
 
 // Addr resolves the listen address for port/bind: port <= 0 uses
 // DefaultPort and an empty bind uses DefaultBind, joined with
-// net.JoinHostPort. Used by Run and by the cmd/diana startup line.
+// net.JoinHostPort. Used by the cmd/diana startup line.
 func Addr(port int, bind string) string {
 	if port <= 0 {
 		port = DefaultPort
@@ -85,6 +87,12 @@ type Server struct {
 	turnMu sync.Mutex
 	// hub fans turn frames out to the SSE subscribers.
 	hub *hub
+	// confirmer bridges shell confirmations to the SSE UI; set via
+	// BindConfirmer before the server listens (runServe's
+	// guarantee). Nil until bound: an unbound server can never have
+	// a pending confirmation, so POST /confirm answers 409 — which
+	// is truthful.
+	confirmer *Confirmer
 }
 
 // New builds a Server around ag listening on Addr(port, bind). The
@@ -98,24 +106,22 @@ func New(ag *agent.Agent, port int, bind string) *Server {
 	}
 }
 
-// Run listens on Addr and serves until ctx is done, then shuts down
-// gracefully: hub.close() FIRST (which unblocks the open SSE handlers),
-// then http.Server.Shutdown with a 5s timeout. Run returns nil on a
-// clean shutdown; a Listen failure is wrapped "web: listen %s: %w".
-func (s *Server) Run(ctx context.Context) error {
-	addr := Addr(s.Port, s.Bind)
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("web: listen %s: %w", addr, err)
-	}
-	return s.serve(ctx, ln)
+// BindConfirmer wires c to this server: it records the confirmer and
+// binds it to the server's hub (the web analogue of tui.Run's
+// conf.bind). runServe calls it once, BEFORE Listen — no traffic
+// exists yet.
+func (s *Server) BindConfirmer(c *Confirmer) {
+	s.confirmer = c
+	c.bind(s.hub)
 }
 
-// serve is the testable seam Run splits out: it serves ln until ctx is
-// done, mapping http.ErrServerClosed to nil. The shutdown ordering is
-// load-bearing: hub.close() must run BEFORE http.Server.Shutdown, or
-// Shutdown blocks on the open SSE connections for its full timeout.
-func (s *Server) serve(ctx context.Context, ln net.Listener) error {
+// Serve serves ln until ctx is done, then shuts down gracefully:
+// hub.close() FIRST (which unblocks the open SSE handlers), then
+// http.Server.Shutdown with a 5s timeout. Serve returns nil on a
+// clean shutdown. The caller owns Listen (cmd/diana/serve.go): the
+// startup line must print only after a successful Listen (the 016 F2
+// fix), which is why the listen seam lives outside this method.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	hs := &http.Server{Handler: s.handler()}
 
 	// No HTTP request timeouts in v1: localhost, single-user. Revisit
@@ -144,7 +150,8 @@ func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 
 // handler builds the HTTP surface (the exact contract pinned by the
 // spec): GET / serves the page, GET /static/* serves the vendored
-// assets, GET /events is the SSE stream, POST /chat starts a turn.
+// assets, GET /events is the SSE stream, POST /chat starts a turn,
+// POST /confirm answers a pending shell confirmation.
 func (s *Server) handler() http.Handler {
 	staticFS, err := fs.Sub(embedFS, "static")
 	if err != nil {
@@ -161,6 +168,7 @@ func (s *Server) handler() http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS)))
 	mux.HandleFunc("GET /events", s.handleEvents)
 	mux.HandleFunc("POST /chat", s.handleChat)
+	mux.HandleFunc("POST /confirm", s.handleConfirm)
 	return mux
 }
 
@@ -236,6 +244,34 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusAccepted)
 	go s.runTurn(msg)
+}
+
+// handleConfirm answers the pending shell confirmation. The form
+// field "decision" must be exactly "approve" or "deny" (the pair
+// mirrors the card's button labels and the shell semantics: approve →
+// run, deny → the ErrUserDenied path); anything else — including
+// missing and non-form bodies, which decay to "" exactly like /chat —
+// is 400. No pending confirmation (resolve returned false — including
+// the nil-confirmer case: an unbound server can never have one) is
+// 409. Success is 200 with an EMPTY body: the decision's effect flows
+// via /events and the continuing turn, never the POST response (the
+// /chat 202-empty discipline). The handler never touches the hub
+// directly; it delegates to the confirmer's resolve.
+func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
+	decision := r.FormValue("decision")
+	if decision != "approve" && decision != "deny" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, "decision must be approve or deny")
+		return
+	}
+	if s.confirmer == nil || !s.confirmer.resolve(decision == "approve") {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusConflict)
+		fmt.Fprint(w, "no confirmation is pending")
+		return
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
 // runTurn runs one agent turn on the goroutine handleChat started;

@@ -53,6 +53,33 @@ func TestEncodeFrameVocabulary(t *testing.T) {
 	}
 }
 
+// TestEncodeFrameConfirmExactBytes pins the 017 confirm frame shape
+// byte-for-byte: confirmFrame("sudo ls", "sudo", "sudo requires root
+// privileges") encodes to exactly
+// `event: confirm\ndata: {"command":"sudo ls","rule":"sudo","reason":"sudo requires root privileges"}\n\n`
+// — the payload fields marshal in DECLARATION order (Command, Rule,
+// Reason).
+func TestEncodeFrameConfirmExactBytes(t *testing.T) {
+	got := string(confirmFrame("sudo ls", "sudo", "sudo requires root privileges"))
+	want := "event: confirm\ndata: {\"command\":\"sudo ls\",\"rule\":\"sudo\",\"reason\":\"sudo requires root privileges\"}\n\n"
+	if got != want {
+		t.Errorf("confirmFrame(...) = %q,\n want %q", got, want)
+	}
+}
+
+// TestEncodeFrameToolExactBytes pins the 017 tool frame shape
+// byte-for-byte: toolFrame("memory_add → ok") encodes to exactly
+// `event: tool\ndata: {"text":"memory_add → ok"}\n\n` — the "→"
+// (U+2192) rides as RAW UTF-8 (encoding/json escapes control chars,
+// <>& and U+2028/9 only).
+func TestEncodeFrameToolExactBytes(t *testing.T) {
+	got := string(toolFrame("memory_add → ok"))
+	want := "event: tool\ndata: {\"text\":\"memory_add → ok\"}\n\n"
+	if got != want {
+		t.Errorf("toolFrame(...) = %q,\n want %q", got, want)
+	}
+}
+
 // TestHubBroadcastReachesSubscribersInOrder: broadcast reaches two
 // subscribers, and each sees the frames in broadcast order.
 func TestHubBroadcastReachesSubscribersInOrder(t *testing.T) {

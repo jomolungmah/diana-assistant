@@ -30,6 +30,7 @@ import (
 	"diana/internal/store"
 	"diana/internal/tools"
 	"diana/internal/tui"
+	"diana/internal/web"
 
 	"github.com/mattn/go-isatty"
 )
@@ -85,16 +86,19 @@ func run() error {
 	// key handling and receives memory-tool events through its bridge;
 	// the line REPL through a prompt on the shared stdin line source
 	// and a direct OnToolUse assignment (below). The web server (serve
-	// mode) has no confirm UI yet (017 scope), so its confirmer denies
-	// every confirm-tier command honestly.
+	// mode) bridges confirmations to its SSE UI: web.Confirmer shows
+	// the question as a card and POST /confirm carries the answer
+	// (bound in runServe, which also wires the tool-activity feed).
 	serveMode := serveRequested(os.Args)
 	tuiMode := useTUI(os.Stdin, os.Stdout)
 	var tuiConfirmer *tui.Confirmer
 	var tuiToolUse *tui.ToolUseBridge
+	var webConfirmer *web.Confirmer
 	var confirmer shell.Confirmer
 	var lines *cli.Lines
 	if serveMode {
-		confirmer = denyConfirmer{}
+		webConfirmer = web.NewConfirmer()
+		confirmer = webConfirmer
 	} else if tuiMode {
 		tuiConfirmer = tui.NewConfirmer()
 		confirmer = tuiConfirmer
@@ -131,7 +135,7 @@ func run() error {
 	}
 
 	if serveMode {
-		return runServe(cfg, ag)
+		return runServe(cfg, ag, webConfirmer)
 	}
 
 	if tuiMode {

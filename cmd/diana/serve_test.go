@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"testing"
 )
 
@@ -27,22 +26,5 @@ func TestServeRequested(t *testing.T) {
 				t.Errorf("serveRequested(%q) = %v, want %v", tt.args, got, tt.want)
 			}
 		})
-	}
-}
-
-// TestDenyConfirmer pins the web-mode shell confirmer: every
-// confirm-tier command is refused with the exact error string the
-// model relays ("tool shell failed: shell: confirm: <message>"), and
-// never approved.
-func TestDenyConfirmer(t *testing.T) {
-	approved, err := denyConfirmer{}.Confirm(context.Background(), "rm -rf /")
-	if approved {
-		t.Error("denyConfirmer approved a command, want refusal")
-	}
-	if err == nil {
-		t.Fatal("denyConfirmer returned a nil error, want the refusal error")
-	}
-	if want := "web UI cannot confirm shell commands yet"; err.Error() != want {
-		t.Errorf("denyConfirmer error = %q, want exactly %q", err.Error(), want)
 	}
 }

@@ -5,11 +5,12 @@ import (
 	"sync"
 )
 
-// The SSE event vocabulary, pinned now so 017 (confirm prompts + tool
-// feed) and 018 (memory browser) can extend it without breaking
-// existing clients: NEW event names only; the frame shapes below are
-// frozen. 016 emits connected/delta/done/error; "tool" and "confirm"
-// are RESERVED for 017 and no frames with those names are emitted yet.
+// The SSE event vocabulary, pinned so extensions do not break
+// existing clients: NEW event names only; the frame shapes are
+// frozen. 016 emits connected/delta/done/error; 017 adds confirm (the
+// shell confirmation question) and tool (one tool-activity feed line)
+// with the shapes pinned below; 018 (memory browser) may extend the
+// vocabulary further.
 const (
 	// eventConnected is the connect handshake frame; data is {}.
 	eventConnected = "connected"
@@ -20,6 +21,11 @@ const (
 	// eventError reports a failed turn; data is {"message": "..."}
 	// carrying the Run error string verbatim.
 	eventError = "error"
+	// eventConfirm is the shell confirmation question; data is
+	// {"command": "...", "rule": "...", "reason": "..."}.
+	eventConfirm = "confirm"
+	// eventTool is one tool-activity feed line; data is {"text": "..."}.
+	eventTool = "tool"
 )
 
 // deltaPayload is the data of a delta frame. Text is JSON-escaped by
@@ -32,6 +38,23 @@ type deltaPayload struct {
 // errorPayload is the data of an error frame.
 type errorPayload struct {
 	Message string `json:"message"`
+}
+
+// confirmPayload is the data of a confirm frame: the shell
+// confirmation question. The field names mirror shell.Decision (Rule,
+// Reason) and the shell tool's argument name "command". Go marshals
+// struct fields in declaration order, so the exact frame bytes are
+// pinned by this order (Command, Rule, Reason).
+type confirmPayload struct {
+	Command string `json:"command"`
+	Rule    string `json:"rule"`
+	Reason  string `json:"reason"`
+}
+
+// toolPayload is the data of a tool frame: the server-rendered
+// display line (see formatToolUseInfo in tooluse.go).
+type toolPayload struct {
+	Text string `json:"text"`
 }
 
 // encodeFrame renders one SSE frame in the pinned wire format:
@@ -73,6 +96,20 @@ func doneFrame() []byte {
 // error string verbatim.
 func errorFrame(message string) []byte {
 	return encodeFrame(eventError, errorPayload{Message: message})
+}
+
+// confirmFrame is the shell confirmation question: data
+// {"command": "...", "rule": "...", "reason": "..."}.
+func confirmFrame(command, rule, reason string) []byte {
+	return encodeFrame(eventConfirm, confirmPayload{Command: command, Rule: rule, Reason: reason})
+}
+
+// toolFrame is one tool-activity feed line: data {"text": "..."} with
+// the server-rendered display line. The "→" (U+2192) rides as raw
+// UTF-8: encoding/json escapes control characters, <>& and U+2028/9
+// only.
+func toolFrame(text string) []byte {
+	return encodeFrame(eventTool, toolPayload{Text: text})
 }
 
 // subChanCap is the per-subscriber frame buffer. Single-user

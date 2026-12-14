@@ -2,15 +2,14 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"diana/internal/agent"
 	"diana/internal/config"
-	"diana/internal/shell"
 	"diana/internal/web"
 )
 
@@ -26,32 +25,29 @@ func serveRequested(args []string) bool {
 	return len(args) == 2 && args[1] == "serve"
 }
 
-// denyConfirmer is the shell confirmer for web-serve mode. 016 has no
-// confirm UI (017 scope), so every confirm-tier shell command is
-// refused honestly: the model sees "tool shell failed: shell: confirm:
-// web UI cannot confirm shell commands yet" and can relay it. The
-// alternatives are worse: a nil Confirmer produces the confusing
-// "requires confirmation but no confirmer is set" error, and skipping
-// shell registration would drift the tool set across channels.
-type denyConfirmer struct{}
-
-// Confirm refuses every command.
-func (denyConfirmer) Confirm(ctx context.Context, line string) (bool, error) {
-	return false, errors.New("web UI cannot confirm shell commands yet")
-}
-
-// Compile-time check: denyConfirmer satisfies shell.Confirmer.
-var _ shell.Confirmer = denyConfirmer{}
-
-// runServe boots the web UI channel: it signals readiness on stdout
-// (only after the config/API-key gate in run() has passed), listens
-// on web.Addr(cfg.WebPort, cfg.WebBind), and serves until SIGINT or
-// SIGTERM. It touches ONLY cfg.WebPort/cfg.WebBind — the API key
-// never reaches internal/web. ag.OnToolUse stays unset: 017 wires it.
-func runServe(cfg config.Config, ag *agent.Agent) error {
+// runServe boots the web UI channel: it binds the web confirmer and
+// the tool-activity feed hook, listens on web.Addr(cfg.WebPort,
+// cfg.WebBind), signals readiness on stdout — only AFTER a successful
+// Listen, the 016 F2 fix — and serves until SIGINT or SIGTERM. Binding
+// and the hook assignment happen before Listen: no traffic exists yet.
+// It touches ONLY cfg.WebPort/cfg.WebBind — the API key never reaches
+// internal/web (conf carries no secrets either). ag.OnToolUse is wired
+// HERE, not in main.go: the web handler needs the server's unexported
+// hub, so it can only be a Server method value, and runServe is the
+// only place holding both ag and srv.
+func runServe(cfg config.Config, ag *agent.Agent, conf *web.Confirmer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	fmt.Printf("diana: web UI listening on http://%s\n", web.Addr(cfg.WebPort, cfg.WebBind))
-	return web.New(ag, cfg.WebPort, cfg.WebBind).Run(ctx)
+	srv := web.New(ag, cfg.WebPort, cfg.WebBind)
+	srv.BindConfirmer(conf)
+	ag.OnToolUse = srv.ToolUse
+
+	addr := web.Addr(cfg.WebPort, cfg.WebBind)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("web: listen %s: %w", addr, err)
+	}
+	fmt.Printf("diana: web UI listening on http://%s\n", addr)
+	return srv.Serve(ctx, ln)
 }

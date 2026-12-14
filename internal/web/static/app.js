@@ -37,6 +37,76 @@
     currentBubble = null;
   }
 
+  // The 017 confirm card is created client-side (index.html stays
+  // untouched): cards accumulate in the transcript as history, but
+  // at most one is pending at a time (the server's single-slot
+  // confirmer). The answer path is plain fetch(), NOT htmx: the card
+  // is created dynamically, and fetch keeps the answer independent
+  // of htmx's DOM processing (htmx remains for the static chat form
+  // only). The confirm event does NOT touch #status (#status tracks
+  // connection state only — 016 discipline); the card IS the signal.
+  function addConfirmCard(command, rule, reason) {
+    var card = document.createElement("div");
+    card.className = "confirm-card";
+
+    var label = document.createElement("div");
+    label.textContent = "diana wants to run:";
+    card.appendChild(label);
+
+    var commandEl = document.createElement("pre");
+    commandEl.className = "confirm-command";
+    commandEl.textContent = command;
+    card.appendChild(commandEl);
+
+    var reasonEl = document.createElement("div");
+    reasonEl.className = "confirm-reason";
+    reasonEl.textContent = rule + ": " + reason;
+    card.appendChild(reasonEl);
+
+    var approveButton = document.createElement("button");
+    approveButton.className = "confirm-approve";
+    approveButton.textContent = "Approve";
+    var denyButton = document.createElement("button");
+    denyButton.className = "confirm-deny";
+    denyButton.textContent = "Deny";
+    card.appendChild(approveButton);
+    card.appendChild(denyButton);
+
+    function answer(decision) {
+      fetch("/confirm", {
+        method: "POST",
+        body: new URLSearchParams({ decision: decision })
+      }).then(function (response) {
+        if (response.ok) {
+          // Answered: disable both buttons and dim the card; it
+          // stays in the transcript as history.
+          approveButton.disabled = true;
+          denyButton.disabled = true;
+          card.classList.add("answered");
+          return;
+        }
+        // 400/409 carry the server's text body (mirrors the /chat
+        // handling below); this covers the double-click race — the
+        // second click's 409 "no confirmation is pending" lands in
+        // #status.
+        return response.text().then(function (text) {
+          statusEl.textContent = text;
+        });
+      }).catch(function () {
+        statusEl.textContent = "the confirmation request failed";
+      });
+    }
+
+    approveButton.addEventListener("click", function () {
+      answer("approve");
+    });
+    denyButton.addEventListener("click", function () {
+      answer("deny");
+    });
+
+    transcript.appendChild(card);
+  }
+
   var es = new EventSource("/events");
 
   es.addEventListener("open", function () {
@@ -96,6 +166,50 @@
 
   es.addEventListener("done", function () {
     currentBubble = null;
+  });
+
+  // 017: the confirm event renders the shell confirmation card. The
+  // chat input stays ENABLED while a confirm is pending — the 409
+  // "a turn is already running" is the established single-flight
+  // signal (016 pin); client-side gating is deliberately not added.
+  es.addEventListener("confirm", function (event) {
+    var command = "";
+    var rule = "";
+    var reason = "";
+    try {
+      var parsed = JSON.parse(event.data);
+      if (parsed) {
+        if (typeof parsed.command === "string") {
+          command = parsed.command;
+        }
+        if (typeof parsed.rule === "string") {
+          rule = parsed.rule;
+        }
+        if (typeof parsed.reason === "string") {
+          reason = parsed.reason;
+        }
+      }
+    } catch (e) {
+      // keep the fallbacks: the card renders what it can
+    }
+    addConfirmCard(command, rule, reason);
+  });
+
+  // 017: the tool event appends one tool-activity line. The server
+  // renders the display line; the client stays trivial. JSON-parse
+  // with raw-data fallback, mirroring the delta listener's structure
+  // — the listeners stay independent (no shared-helper refactor).
+  es.addEventListener("tool", function (event) {
+    var text = event.data;
+    try {
+      var parsed = JSON.parse(event.data);
+      if (parsed && typeof parsed.text === "string") {
+        text = parsed.text;
+      }
+    } catch (e) {
+      // keep the raw data as the fallback
+    }
+    addLine("tool-line").textContent = text;
   });
 
   // Form submission goes through htmx (hx-post + hx-swap="none" in

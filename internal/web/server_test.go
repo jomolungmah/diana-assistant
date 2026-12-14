@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,8 @@ import (
 
 	"diana/internal/agent"
 	"diana/internal/model"
+	"diana/internal/shell"
+	"diana/internal/tools"
 )
 
 // stubModel is the test double for agent.Model — the seam the Agent
@@ -179,6 +183,85 @@ func waitForRequests(t *testing.T, stub *stubModel, want int) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("stub saw %d requests, want at least %d", len(stub.recordedRequests()), want)
+}
+
+// toolStubModel is the tool-call test double for agent.Model — the
+// confirm-chain fakes need a model that REQUESTS a tool call, which
+// the content-only stubModel above cannot do. The first Stream emits
+// ONE Delta.ToolCalls (exactly one completed tool call, per
+// model/types.go); every later Stream streams the canned content
+// chunks and then succeeds. Every request is recorded.
+type toolStubModel struct {
+	mu       sync.Mutex
+	requests []model.ChatRequest
+	// callCount counts Stream invocations: the tool-call delta goes
+	// out on the first one.
+	callCount int
+	// toolCall is the completed tool call the first Stream emits.
+	toolCall model.ToolCall
+	// content are the chunks every Stream after the first streams.
+	content []string
+}
+
+// Stream implements agent.Model.
+func (m *toolStubModel) Stream(ctx context.Context, req model.ChatRequest, onDelta func(model.Delta) error) error {
+	m.mu.Lock()
+	m.requests = append(m.requests, req)
+	m.callCount++
+	first := m.callCount == 1
+	toolCall := m.toolCall
+	content := m.content
+	m.mu.Unlock()
+
+	if first {
+		return onDelta(model.Delta{ToolCalls: []model.ToolCall{toolCall}})
+	}
+	for _, c := range content {
+		if err := onDelta(model.Delta{Content: c}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recordedRequests returns the requests received so far, in order.
+func (m *toolStubModel) recordedRequests() []model.ChatRequest {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]model.ChatRequest(nil), m.requests...)
+}
+
+// newConfirmTestServer builds the REAL confirm chain: an agent whose
+// registry holds the actual shell tool (tools.NewShellTool over a
+// shell.Runner with WorkDir = a fresh t.TempDir()) and a web
+// Confirmer bound via BindConfirmer, wired to the tool-activity feed
+// exactly as runServe wires it (ag.OnToolUse = srv.ToolUse). It
+// returns the started test server and the runner's WorkDir. The
+// caller does not close the server: t.Cleanup does.
+func newConfirmTestServer(t *testing.T, stub *toolStubModel) (*httptest.Server, string) {
+	t.Helper()
+	workDir := t.TempDir()
+	conf := NewConfirmer()
+	runner := &shell.Runner{WorkDir: workDir}
+	ag := newTestAgent(stub)
+	ag.Registry.Register(tools.NewShellTool(runner, conf))
+	srv := New(ag, 0, "")
+	srv.BindConfirmer(conf)
+	ag.OnToolUse = srv.ToolUse
+	ts := httptest.NewServer(srv.handler())
+	t.Cleanup(ts.Close)
+	return ts, workDir
+}
+
+// postConfirm posts one decision to /confirm and returns the response.
+func postConfirm(t *testing.T, tsURL, decision string) *http.Response {
+	t.Helper()
+	resp, err := http.PostForm(tsURL+"/confirm", url.Values{"decision": {decision}})
+	if err != nil {
+		t.Fatalf("POST /confirm %q: %v", decision, err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
 }
 
 // TestIndexEndpoint: GET / serves the page — 200, the pinned
@@ -556,7 +639,7 @@ func TestGracefulShutdown(t *testing.T) {
 	defer cancel()
 
 	serveDone := make(chan error, 1)
-	go func() { serveDone <- srv.serve(ctx, ln) }()
+	go func() { serveDone <- srv.Serve(ctx, ln) }()
 
 	// Open an /events connection and read the connected frame.
 	resp, err := http.Get("http://" + ln.Addr().String() + "/events")
@@ -590,5 +673,330 @@ func TestAddr(t *testing.T) {
 	}
 	if got := Addr(9000, "0.0.0.0"); got != "0.0.0.0:9000" {
 		t.Errorf("Addr(9000, %q) = %q, want %q", "0.0.0.0", got, "0.0.0.0:9000")
+	}
+}
+
+// TestConfirmFlowApprove pins the APPROVE path end to end over the
+// REAL chain: POST /chat → the shell tool asks the bound web
+// Confirmer → a confirm frame reaches the subscriber with the exact
+// command/rule/reason → POST /confirm decision=approve → 200 EMPTY →
+// the command executes and the turn completes: tool frame, final
+// delta, done — IN THAT ORDER. The file "probe" existing in WorkDir
+// proves the command ran AFTER approval (non-vacuous), and the fake's
+// second request carries [system, user, assistant, tool] — 4
+// messages, roles asserted (TestTurnEndToEnd style).
+func TestConfirmFlowApprove(t *testing.T) {
+	const line = "dd if=/dev/zero of=probe bs=1 count=1"
+	stub := &toolStubModel{
+		toolCall: model.ToolCall{
+			ID:       "call_1",
+			Function: model.ToolCallFunction{Name: "shell", Arguments: `{"command":"` + line + `"}`},
+		},
+		content: []string{"probe written"},
+	}
+	ts, workDir := newConfirmTestServer(t, stub)
+	br := sseStream(t, ts.URL)
+
+	resp := postChat(t, ts.URL, "write a probe file")
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /chat = %d, want 202", resp.StatusCode)
+	}
+
+	// The confirm frame: the exact command line the fake requested
+	// plus the guard's re-decision of it. of=probe is RELATIVE, so
+	// the rule is "dd" — the device-target DENY rule only fires on
+	// /dev/ targets.
+	name, data := readEvent(t, br)
+	assertEvent(t, name, data, eventConfirm,
+		`{"command":"`+line+`","rule":"dd","reason":"dd writes raw data"}`)
+
+	// Approve: 200 with an EMPTY body.
+	resp = postConfirm(t, ts.URL, "approve")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /confirm (approve) = %d, want 200", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if len(body) != 0 {
+		t.Errorf("200 body = %q, want empty", body)
+	}
+
+	// The turn proceeds IN ORDER: tool frame, delta, done. The tool
+	// line is the 015 format core's rendering: the REGISTERED tool
+	// name ("shell") + the command's combined output collapsed to
+	// its first line (dd writes its transfer stats to stderr).
+	name, data = readEvent(t, br)
+	if name != eventTool {
+		t.Fatalf("frame after approval = %q, want %q", name, eventTool)
+	}
+	var tool struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(data), &tool); err != nil {
+		t.Fatalf("parsing tool frame data %q: %v", data, err)
+	}
+	if !strings.HasPrefix(tool.Text, "shell → ") {
+		t.Errorf("tool frame text = %q, want prefix %q", tool.Text, "shell → ")
+	}
+	name, data = readEvent(t, br)
+	assertEvent(t, name, data, eventDelta, `{"text":"probe written"}`)
+	name, data = readEvent(t, br)
+	assertEvent(t, name, data, eventDone, "{}")
+
+	// The command really ran AFTER approval: the file exists in
+	// WorkDir (the runner's cmd.Dir).
+	if _, err := os.Stat(filepath.Join(workDir, "probe")); err != nil {
+		t.Errorf("stat probe in WorkDir after approval: %v", err)
+	}
+
+	// The fake's second request: [system, user, assistant, tool].
+	reqs := stub.recordedRequests()
+	if len(reqs) != 2 {
+		t.Fatalf("stub saw %d requests, want 2", len(reqs))
+	}
+	msgs := reqs[1].Messages
+	if len(msgs) != 4 {
+		t.Fatalf("second request has %d messages, want 4: %+v", len(msgs), msgs)
+	}
+	if msgs[0].Role != "system" {
+		t.Errorf("message 0 role = %q, want %q", msgs[0].Role, "system")
+	}
+	if msgs[1].Role != "user" || msgs[1].Content != "write a probe file" {
+		t.Errorf("message 1 = %+v, want user %q", msgs[1], "write a probe file")
+	}
+	if msgs[2].Role != "assistant" || len(msgs[2].ToolCalls) != 1 {
+		t.Errorf("message 2 = %+v, want assistant with 1 tool call", msgs[2])
+	}
+	if msgs[3].Role != "tool" || msgs[3].ToolCallID != "call_1" {
+		t.Errorf("message 3 = %+v, want tool with ToolCallID %q", msgs[3], "call_1")
+	}
+}
+
+// TestConfirmFlowDeny pins the DENY path over the real chain: "sudo
+// ls" asks with the guard's sudo rule/reason; decision=deny → 200;
+// the tool frame carries the stable relay chain VERBATIM ("shell →
+// tool shell failed: shell: user did not approve the command" —
+// tools/shell.go's ErrUserDenied conversion + agent.go's dispatchTool
+// wrap + the 015 format core), then done. A further approve is 409
+// (the pending slot cleared) and WorkDir stays empty (the denied
+// command never ran — "sudo ls" creates nothing; the
+// execution-side-effect proof lives in the approve test).
+func TestConfirmFlowDeny(t *testing.T) {
+	stub := &toolStubModel{
+		toolCall: model.ToolCall{
+			ID:       "call_1",
+			Function: model.ToolCallFunction{Name: "shell", Arguments: `{"command":"sudo ls"}`},
+		},
+		// No content: the turn ends right after the denied dispatch
+		// (tool frame, then done — the pinned deny frame order).
+	}
+	ts, workDir := newConfirmTestServer(t, stub)
+	br := sseStream(t, ts.URL)
+
+	resp := postChat(t, ts.URL, "list the files")
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /chat = %d, want 202", resp.StatusCode)
+	}
+
+	name, data := readEvent(t, br)
+	assertEvent(t, name, data, eventConfirm,
+		`{"command":"sudo ls","rule":"sudo","reason":"sudo requires root privileges"}`)
+
+	resp = postConfirm(t, ts.URL, "deny")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /confirm (deny) = %d, want 200", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if len(body) != 0 {
+		t.Errorf("200 body = %q, want empty", body)
+	}
+
+	// The tool frame: the stable relay chain verbatim.
+	name, data = readEvent(t, br)
+	if name != eventTool {
+		t.Fatalf("frame after denial = %q, want %q", name, eventTool)
+	}
+	var tool struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(data), &tool); err != nil {
+		t.Fatalf("parsing tool frame data %q: %v", data, err)
+	}
+	if want := "shell → tool shell failed: shell: user did not approve the command"; tool.Text != want {
+		t.Errorf("tool frame text = %q,\n want exactly %q", tool.Text, want)
+	}
+
+	name, data = readEvent(t, br)
+	assertEvent(t, name, data, eventDone, "{}")
+
+	// The pending slot is cleared: a further approve is 409.
+	resp = postConfirm(t, ts.URL, "approve")
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("second POST /confirm (approve) = %d, want 409", resp.StatusCode)
+	}
+	body, err = io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != "no confirmation is pending" {
+		t.Errorf("409 body = %q, want %q", body, "no confirmation is pending")
+	}
+
+	// The denied command never ran: WorkDir stays empty.
+	entries, err := os.ReadDir(workDir)
+	if err != nil {
+		t.Fatalf("reading WorkDir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("WorkDir is not empty after denial: %v", entries)
+	}
+}
+
+// TestConfirmValidation pins the /confirm contract surface: an
+// invalid decision is 400 with the exact body and content type
+// (empty decision, unknown decision, non-form body — all decay to ""
+// via r.FormValue, exactly like /chat); GET /confirm is 405 (the
+// method-pattern precedent from /chat); an approve with nothing
+// pending is 409 with the exact body.
+func TestConfirmValidation(t *testing.T) {
+	stub := &toolStubModel{}
+	ts, _ := newConfirmTestServer(t, stub)
+
+	// Empty decision.
+	resp := postConfirm(t, ts.URL, "")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("POST /confirm (empty) = %d, want 400", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Errorf("400 Content-Type = %q, want %q", ct, "text/plain; charset=utf-8")
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != "decision must be approve or deny" {
+		t.Errorf("POST /confirm (empty) body = %q, want %q", body, "decision must be approve or deny")
+	}
+
+	// Unknown decision.
+	resp = postConfirm(t, ts.URL, "maybe")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("POST /confirm (maybe) = %d, want 400", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Errorf("400 Content-Type = %q, want %q", ct, "text/plain; charset=utf-8")
+	}
+	body, err = io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != "decision must be approve or deny" {
+		t.Errorf("POST /confirm (maybe) body = %q, want %q", body, "decision must be approve or deny")
+	}
+
+	// Non-form body: r.FormValue decays to "" exactly like /chat.
+	resp2, err := http.Post(ts.URL+"/confirm", "application/json", strings.NewReader(`{"decision":"approve"}`))
+	if err != nil {
+		t.Fatalf("POST /confirm (non-form): %v", err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusBadRequest {
+		t.Errorf("POST /confirm (non-form) = %d, want 400", resp2.StatusCode)
+	}
+	body, err = io.ReadAll(resp2.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != "decision must be approve or deny" {
+		t.Errorf("POST /confirm (non-form) body = %q, want %q", body, "decision must be approve or deny")
+	}
+
+	// Wrong method: 405 via the method pattern.
+	resp3, err := http.Get(ts.URL + "/confirm")
+	if err != nil {
+		t.Fatalf("GET /confirm: %v", err)
+	}
+	defer resp3.Body.Close()
+	if resp3.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("GET /confirm = %d, want 405", resp3.StatusCode)
+	}
+
+	// Approve with nothing pending: 409.
+	resp = postConfirm(t, ts.URL, "approve")
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("POST /confirm (approve, nothing pending) = %d, want 409", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Errorf("409 Content-Type = %q, want %q", ct, "text/plain; charset=utf-8")
+	}
+	body, err = io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != "no confirmation is pending" {
+		t.Errorf("409 body = %q, want %q", body, "no confirmation is pending")
+	}
+}
+
+// TestConfirmTurnLock pins the interaction between the turn lock and
+// the confirm slot: while a confirm is pending (the test observes the
+// confirm frame, which proves Confirm is blocking), POST /chat is 409
+// "a turn is already running" — never queued. After the answer the
+// turn completes and a FRESH POST /chat is accepted again (the lock
+// released).
+func TestConfirmTurnLock(t *testing.T) {
+	stub := &toolStubModel{
+		toolCall: model.ToolCall{
+			ID:       "call_1",
+			Function: model.ToolCallFunction{Name: "shell", Arguments: `{"command":"sudo ls"}`},
+		},
+	}
+	ts, _ := newConfirmTestServer(t, stub)
+	br := sseStream(t, ts.URL)
+
+	resp := postChat(t, ts.URL, "run sudo ls")
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /chat = %d, want 202", resp.StatusCode)
+	}
+
+	// The confirm frame proves the turn is blocked on Confirm.
+	name, data := readEvent(t, br)
+	assertEvent(t, name, data, eventConfirm,
+		`{"command":"sudo ls","rule":"sudo","reason":"sudo requires root privileges"}`)
+
+	// While pending: POST /chat → 409, never queued.
+	resp = postChat(t, ts.URL, "something else")
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("POST /chat while confirm pending = %d, want 409", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != "a turn is already running" {
+		t.Errorf("409 body = %q, want %q", body, "a turn is already running")
+	}
+
+	// Answer: the turn completes (tool frame, then done).
+	resp = postConfirm(t, ts.URL, "deny")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /confirm (deny) = %d, want 200", resp.StatusCode)
+	}
+	name, data = readEvent(t, br)
+	if name != eventTool {
+		t.Fatalf("frame after denial = %q, want %q", name, eventTool)
+	}
+	name, data = readEvent(t, br)
+	assertEvent(t, name, data, eventDone, "{}")
+
+	// The lock released: a fresh POST /chat is accepted.
+	resp = postChat(t, ts.URL, "again")
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("fresh POST /chat after answering = %d, want 202", resp.StatusCode)
 	}
 }

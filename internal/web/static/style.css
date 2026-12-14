@@ -87,6 +87,76 @@ header h1 {
   overflow-wrap: anywhere;
 }
 
+/* 017: the shell confirmation card. */
+
+.confirm-card {
+  align-self: flex-start;
+  max-width: 85%;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  background: #23232c;
+  border: 1px solid #4a4a58;
+}
+
+.confirm-command {
+  margin: 0.5rem 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.confirm-reason {
+  margin-bottom: 0.5rem;
+  font-size: 0.8rem;
+  color: #9a9aa8;
+}
+
+.confirm-approve,
+.confirm-deny {
+  padding: 0.35rem 0.9rem;
+  border: none;
+  border-radius: 0.5rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Approve is visually distinct (green) from deny (neutral). */
+.confirm-approve {
+  background: #2f6e4a;
+  color: #e8e8ec;
+}
+
+.confirm-deny {
+  background: #3a3a46;
+  color: #e8e8ec;
+}
+
+.confirm-approve:disabled,
+.confirm-deny:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* .answered dims the card once it has been answered; the card stays
+   in the transcript as history. */
+.answered {
+  opacity: 0.55;
+}
+
+/* 017: the tool-activity feed line — a THIRD line kind alongside
+   .bubble.user/.bubble.diana and .error-line: smaller, muted,
+   monospace-ish; align-self: flex-start like .error-line. */
+.tool-line {
+  align-self: flex-start;
+  max-width: 85%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  color: #9a9aa8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 #chat-form {
   display: flex;
   gap: 0.5rem;
