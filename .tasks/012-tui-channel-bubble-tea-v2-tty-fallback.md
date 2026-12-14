@@ -1,13 +1,13 @@
 ---
 id: 12
 title: TUI channel (Bubble Tea v2, TTY fallback)
-status: verify
+status: done
 deps: []
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 6849a98
+evidence: verifier PASSED: 14/14 tui tests, race 3x stable, repo-wide green, CGO=0 static build, deps+imports audited, smoke ACs x2, live pty launch confirmed
 ---
 
 ## Spec
@@ -55,3 +55,6 @@ Safety (AGENTS.md, verbatim): "Never read, modify, or commit .env files, credent
 - 2026-12-14: review round 1 CHANGES REQUESTED (2 blockers: ctrl+c trap, confirm->stateIdle mid-turn; 2 nits); builder round 2 fixed all 4; review round 2 APPROVED, 0 findings — all closures traced against bubbletea v2/ultraviolet source; regressions checked (input editing, denied-confirm, post-confirm error paths); main.go byte-identical since round 1
 - 2026-12-14: status review -> verify
 - 2026-12-14: verifier dispatched: full mechanical gates + git scope checks (reviewer shell-denied) + deps/imports audit + both smoke ACs verbatim
+- 2026-12-14: verifier PASSED: 14 tui tests all non-vacuous; race stable (3x e2e repeats); repo 11/11; lint+gofmt clean; CGO_ENABLED=0 static build; tidy no-op; direct deps exactly toml/sqlite/bubbletea-v2/lipgloss-v2/go-isatty (no bubbles); tui imports audited (stdlib+charm+diana-internal); zero API-key refs; frozen pkgs + internal/cli tests byte-identical to HEAD; smoke ACs verbatim x2 (fallback path, no alt-screen garbage); optional pty check: TUI launched, rendered prompt, /quit exit 0
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 6849a98; verify -> done
