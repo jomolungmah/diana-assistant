@@ -26,6 +26,19 @@ type Model interface {
 // DefaultMaxIters is the default cap on model turns per Run.
 const DefaultMaxIters = 20
 
+// ToolUseEvent is the observation payload for one tool dispatch.
+type ToolUseEvent struct {
+	// Name is the tool function name the model called.
+	Name string
+	// Result is the text fed back to the model: the tool's output on
+	// success, or the failure text dispatchTool feeds back
+	// ("unknown tool <name>" / "tool <name> failed: <err>").
+	Result string
+	// Err is non-nil when the dispatch did not succeed (unknown tool
+	// name or tool error); nil on success.
+	Err error
+}
+
 // Agent runs the turn loop for one session. Its message history lives
 // in memory for the Agent's lifetime, so it persists across Run calls.
 //
@@ -50,6 +63,11 @@ type Agent struct {
 	// prompt. It is called at the start of each Run. A nil Snapshot yields
 	// an empty snapshot.
 	Snapshot func() (string, error)
+	// OnToolUse is called after every tool dispatch with that call's
+	// event, in call order, on the goroutine calling Run. A nil
+	// OnToolUse is a no-op; the hook must not panic or block
+	// indefinitely.
+	OnToolUse func(ToolUseEvent)
 	// MaxIters caps model turns per Run; zero means DefaultMaxIters.
 	MaxIters int
 
@@ -65,6 +83,10 @@ type Agent struct {
 //
 // Every delta streamed by the model is passed to onDelta (which may be
 // nil); an onDelta error aborts Run and is returned.
+//
+// Each tool dispatch fires OnToolUse (when set) with a ToolUseEvent
+// carrying the call's name and fed-back result, in call order, on the
+// goroutine calling Run.
 //
 // An empty ModelName is an error: Run fails locally with a clear message
 // before touching the model, so a wiring regression cannot surface as a
@@ -118,9 +140,13 @@ func (a *Agent) Run(ctx context.Context, userMessage string, onDelta func(model.
 			return msg.Content, nil
 		}
 		for _, call := range toolCalls {
+			result, toolErr := a.dispatchTool(ctx, call)
+			if a.OnToolUse != nil {
+				a.OnToolUse(ToolUseEvent{Name: call.Function.Name, Result: result, Err: toolErr})
+			}
 			a.history = append(a.history, model.ChatMessage{
 				Role:       "tool",
-				Content:    a.dispatchTool(ctx, call),
+				Content:    result,
 				ToolCallID: call.ID,
 			})
 		}
@@ -156,16 +182,18 @@ func (a *Agent) toolDefs() []model.ToolDef {
 }
 
 // dispatchTool runs one tool call and returns the text fed back to the
-// model. An unknown tool name yields "unknown tool <name>"; a Run error
-// yields the error text. Neither fails Run itself.
-func (a *Agent) dispatchTool(ctx context.Context, call model.ToolCall) string {
+// model plus the dispatch error (nil on success): an unknown tool name
+// yields "unknown tool <name>" with the registry's lookup error; a tool
+// error yields the error text with the tool's error. Neither fails Run
+// itself; the Run loop reports each dispatch via OnToolUse.
+func (a *Agent) dispatchTool(ctx context.Context, call model.ToolCall) (string, error) {
 	tool, err := a.Registry.Get(call.Function.Name)
 	if err != nil {
-		return fmt.Sprintf("unknown tool %s", call.Function.Name)
+		return fmt.Sprintf("unknown tool %s", call.Function.Name), err
 	}
 	out, err := tool.Run(ctx, json.RawMessage(call.Function.Arguments))
 	if err != nil {
-		return fmt.Sprintf("tool %s failed: %v", call.Function.Name, err)
+		return fmt.Sprintf("tool %s failed: %v", call.Function.Name, err), err
 	}
-	return out
+	return out, nil
 }

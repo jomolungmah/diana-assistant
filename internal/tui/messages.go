@@ -1,5 +1,7 @@
 package tui
 
+import "diana/internal/agent"
+
 // agentDeltaMsg carries one streamed chunk of model output content to
 // the program from the agent goroutine.
 type agentDeltaMsg struct {
@@ -18,4 +20,10 @@ type agentDoneMsg struct {
 type confirmMsg struct {
 	line string
 	resp chan bool
+}
+
+// toolUseMsg carries one agent tool dispatch event to the program from
+// the agent goroutine (delivered by ToolUseBridge.Handle).
+type toolUseMsg struct {
+	ev agent.ToolUseEvent
 }

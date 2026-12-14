@@ -110,6 +110,10 @@ type REPL struct {
 	lines *Lines
 	out   io.Writer
 	agent *agent.Agent
+	// midLine reports whether the output currently ends mid-line (the
+	// last write did not end with a newline). The memory-tool info
+	// line uses it to decide whether a leading newline is needed.
+	midLine bool
 }
 
 // NewREPL returns a REPL reading lines from lines, writing to out, and
@@ -149,16 +153,21 @@ func (r *REPL) Run(ctx context.Context) error {
 // delta's content to the output as it arrives. The streamed reply is
 // not newline-terminated, so a newline closes the line before anything
 // else is written; an agent error is reported on its own line and the
-// REPL keeps going.
+// REPL keeps going. midLine tracks whether the output ends mid-line so
+// an interleaved memory-tool info line (ToolUse) can close it first.
 func (r *REPL) chat(ctx context.Context, line string) {
 	_, err := r.agent.Run(ctx, line, func(d model.Delta) error {
 		if d.Content == "" {
 			return nil
 		}
-		_, err := io.WriteString(r.out, d.Content)
-		return err
+		if _, err := io.WriteString(r.out, d.Content); err != nil {
+			return err
+		}
+		r.midLine = true
+		return nil
 	})
 	fmt.Fprintln(r.out)
+	r.midLine = false // the closing newline ends the line; the error line ends with \n too.
 	if err != nil {
 		fmt.Fprintf(r.out, "error: %v\n", err)
 	}

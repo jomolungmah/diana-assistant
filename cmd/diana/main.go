@@ -80,16 +80,20 @@ func run() error {
 	files := filetool.New(cfg.Workspace)
 	runner := &shell.Runner{WorkDir: cfg.Workspace}
 
-	// The confirmer is the only mode-dependent piece of wiring: the TUI
-	// answers shell confirmations through its key handling, the line
-	// REPL through a prompt on the shared stdin line source.
+	// The confirmer and the tool-use bridge are the mode-dependent
+	// pieces of wiring: the TUI answers shell confirmations through its
+	// key handling and receives memory-tool events through its bridge;
+	// the line REPL through a prompt on the shared stdin line source
+	// and a direct OnToolUse assignment (below).
 	tuiMode := useTUI(os.Stdin, os.Stdout)
 	var tuiConfirmer *tui.Confirmer
+	var tuiToolUse *tui.ToolUseBridge
 	var confirmer shell.Confirmer
 	var lines *cli.Lines
 	if tuiMode {
 		tuiConfirmer = tui.NewConfirmer()
 		confirmer = tuiConfirmer
+		tuiToolUse = tui.NewToolUseBridge()
 	} else {
 		// One line source shared by the REPL read loop and the confirm
 		// prompt, so a confirmation answer typed after a command request
@@ -122,8 +126,10 @@ func run() error {
 	}
 
 	if tuiMode {
-		return tui.Run(context.Background(), ag, tuiConfirmer)
+		ag.OnToolUse = tuiToolUse.Handle
+		return tui.Run(context.Background(), ag, tuiConfirmer, tuiToolUse)
 	}
 	repl := cli.NewREPL(lines, os.Stdout, ag)
+	ag.OnToolUse = repl.ToolUse
 	return repl.Run(context.Background())
 }

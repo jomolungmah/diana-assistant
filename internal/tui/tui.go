@@ -22,7 +22,9 @@
 //
 // Confirmer implements shell.Confirmer by bridging the shell tool's
 // confirmation question to the TUI's key handling; it is safe to call
-// from the agent goroutine.
+// from the agent goroutine. ToolUseBridge plays the same bridging role
+// for agent tool dispatch events: memory-tool calls render one info
+// line each in the transcript; file/shell tools stay silent.
 //
 // Safety (AGENTS.md, verbatim): "Never read, modify, or commit .env
 // files, credentials, or secrets." This package never sees the API key:
@@ -60,20 +62,22 @@ const helpText = `Commands:
 
 // Transcript line roles.
 const (
-	roleYou   = "you"
-	roleDiana = "diana"
-	roleError = "error"
-	roleNote  = "note"
+	roleYou    = "you"
+	roleDiana  = "diana"
+	roleError  = "error"
+	roleNote   = "note"
+	roleMemory = "memory"
 )
 
 // Minimal lipgloss styling: role labels and the prompt. The bubbletea
 // renderer degrades these to the terminal's color profile, so colorless
 // terminals render plain text and cannot crash or garble.
 var (
-	youLabelStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
-	dianaLabelStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("10"))
-	errorLabelStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("9"))
-	promptStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
+	youLabelStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
+	dianaLabelStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("10"))
+	errorLabelStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("9"))
+	memoryLabelStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("14"))
+	promptStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
 )
 
 // state is the UI state of the model.
@@ -148,13 +152,16 @@ func newModel(ag *agent.Agent, conf *Confirmer, send func(tea.Msg)) *chatModel {
 
 // Run constructs and runs the TUI program. It blocks until the session
 // ends (/quit, /exit, program error, or ctx cancellation) and returns
-// the program's error; a clean exit returns nil.
-func Run(ctx context.Context, ag *agent.Agent, conf *Confirmer) error {
+// the program's error; a clean exit returns nil. The toolUse bridge is
+// bound next to the confirmer: agent tool dispatch events arrive on
+// the program as toolUseMsg.
+func Run(ctx context.Context, ag *agent.Agent, conf *Confirmer, toolUse *ToolUseBridge) error {
 	var p *tea.Program
 	m := newModel(ag, conf, func(msg tea.Msg) { p.Send(msg) })
 	m.ctx = ctx
 	p = tea.NewProgram(m, tea.WithContext(ctx))
 	conf.bind(p)
+	toolUse.bind(p)
 	_, err := p.Run()
 	return err
 }
@@ -186,6 +193,8 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case agentDoneMsg:
 		return m.finishTurn(msg.err)
+	case toolUseMsg:
+		return m.onToolUse(msg)
 	case confirmMsg:
 		m.state = stateAwaitingConfirm
 		m.pendingConfirm = msg.line
@@ -332,6 +341,35 @@ func (m *chatModel) finishTurn(err error) (tea.Model, tea.Cmd) {
 		m.appendLine(line{role: roleError, text: err.Error()})
 	}
 	m.state = stateIdle
+	return m, nil
+}
+
+// onToolUse handles one agent tool dispatch event: memory tools render
+// one info line per call; file/shell tools stay silent. Events are
+// processed only while awaiting the agent (the same discipline as
+// agentDeltaMsg); events in any other state are ignored.
+//
+// A non-empty stream is finalized as a diana entry via pushWrapped
+// BEFORE the info line — never finalize an empty stream — and
+// pushWrapped (no offset bump) is correct because the finalized entry
+// replaces stream content the view already showed. The info line is
+// NEW content below a possibly-detached viewport, so it goes through
+// appendLine (offset bump when detached). Deltas after the event
+// accumulate into the fresh (reset) stream; agentDoneMsg finalizes the
+// last stream exactly as before.
+func (m *chatModel) onToolUse(msg toolUseMsg) (tea.Model, tea.Cmd) {
+	if m.state != stateAwaitingAgent {
+		return m, nil
+	}
+	if !isMemoryToolName(msg.ev.Name) {
+		return m, nil
+	}
+	if m.stream.Len() > 0 {
+		l := line{role: roleDiana, text: m.stream.String()}
+		m.pushWrapped(l, wrapEntry(l, m.paneWidth()))
+		m.stream.Reset()
+	}
+	m.appendLine(line{role: roleMemory, text: formatToolUseInfo(msg.ev)})
 	return m, nil
 }
 
@@ -521,6 +559,8 @@ func renderLine(l line) string {
 		return dianaLabelStyle.Render(roleDiana) + ": " + l.text
 	case roleError:
 		return errorLabelStyle.Render(roleError) + ": " + l.text
+	case roleMemory:
+		return memoryLabelStyle.Render(roleMemory) + ": " + l.text
 	default: // roleNote and anything else: plain text.
 		return l.text
 	}
