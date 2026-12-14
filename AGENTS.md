@@ -26,10 +26,10 @@ Fill in the real commands for this project; agents rely on them:
 
 | Purpose | Command |
 |---------|---------|
-| Build   | TBD     |
-| Test    | TBD     |
-| Lint    | TBD     |
-| Run     | TBD     |
+| Build   | `make build` |
+| Test    | `make test`  |
+| Lint    | `make lint`  |
+| Run     | `make run`   |
 
 ## Safety
 - Never read, modify, or commit .env files, credentials, or secrets.

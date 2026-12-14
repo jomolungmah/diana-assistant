@@ -1,0 +1,14 @@
+# Build output
+bin/
+
+# Coverage / test artifacts
+*.out
+coverage.*
+
+# Editor droppings
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+.DS_Store
