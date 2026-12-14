@@ -1,13 +1,13 @@
 ---
 id: 1
 title: Go project skeleton
-status: in_progress
+status: done
 deps: []
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 8ae260a
+evidence: verifier PASSED all 6 ACs: fresh make build, one-line placeholder, go test exit 0, lint non-vacuous + gofmt clean, module diana, TBD resolved
 ---
 
 ## Spec
@@ -43,3 +43,9 @@ Package layout convention (directories get created by later tasks, not this one)
 - 2026-12-14: status ready -> in_progress; builder dispatched (skeleton: module, main, Makefile, .gitignore, AGENTS.md commands table)
 - 2026-12-14: builder reported DONE (all 6 ACs evidenced, no deviations); reviewer dispatched
 - 2026-12-14: reviewer APPROVED (0 findings); verifier dispatched
+- 2026-12-14: status in_progress -> review
+- 2026-12-14: reviewer APPROVED, 0 findings
+- 2026-12-14: status review -> verify
+- 2026-12-14: verifier PASSED, all 6 ACs evidenced
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 8ae260a; verify -> done
