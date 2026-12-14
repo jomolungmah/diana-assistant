@@ -70,13 +70,14 @@ func toolCall(id, name, args string) model.ToolCall {
 	return model.ToolCall{ID: id, Function: model.ToolCallFunction{Name: name, Arguments: args}}
 }
 
-// newTestAgent wires an Agent over the given tools with a fixed persona.
+// newTestAgent wires an Agent over the given tools with a fixed persona
+// and model name.
 func newTestAgent(m Model, tools ...Tool) *Agent {
 	reg := NewRegistry()
 	for _, t := range tools {
 		reg.Register(t)
 	}
-	return &Agent{Model: m, Registry: reg, Persona: "You are Diana, a personal assistant."}
+	return &Agent{Model: m, Registry: reg, Persona: "You are Diana, a personal assistant.", ModelName: "test-model"}
 }
 
 func TestBuildSystemPromptContainsPersonaSnapshotAndToolNames(t *testing.T) {
@@ -164,6 +165,13 @@ func TestRunSingleToolCallTurn(t *testing.T) {
 
 	if fm.streamCalls != 2 {
 		t.Fatalf("model streamed %d turns, want 2", fm.streamCalls)
+	}
+	// Every request must carry the agent's configured model name, not
+	// an empty string (which OpenAI-compatible servers reject).
+	for i, req := range fm.requests {
+		if req.Model != ag.ModelName {
+			t.Errorf("request %d Model = %q, want %q", i, req.Model, ag.ModelName)
+		}
 	}
 	// The second request must carry the assistant tool-call message and
 	// the tool result fed back under the matching call ID.
@@ -367,6 +375,25 @@ func TestRunOnDeltaErrorPropagates(t *testing.T) {
 	})
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("Run error = %v, want it to wrap %v", err, sentinel)
+	}
+}
+
+func TestRunEmptyModelNameFailsWithoutCallingModel(t *testing.T) {
+	fm := &fakeModel{responses: []fakeResponse{
+		{chunks: []string{"must never be reached"}},
+	}}
+	ag := newTestAgent(fm)
+	ag.ModelName = ""
+
+	_, err := ag.Run(context.Background(), "hi", nil)
+	if err == nil {
+		t.Fatal("Run with empty ModelName succeeded, want an error")
+	}
+	if !strings.Contains(err.Error(), "ModelName") {
+		t.Errorf("error = %v, want it to mention ModelName", err)
+	}
+	if fm.streamCalls != 0 {
+		t.Errorf("model streamed %d turns, want 0 when ModelName is empty", fm.streamCalls)
 	}
 }
 

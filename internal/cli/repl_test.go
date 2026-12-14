@@ -59,7 +59,7 @@ func newTestAgent(m agent.Model, toolList ...agent.Tool) *agent.Agent {
 	for _, tl := range toolList {
 		reg.Register(tl)
 	}
-	return &agent.Agent{Model: m, Registry: reg, Persona: "You are Diana, a personal assistant."}
+	return &agent.Agent{Model: m, Registry: reg, Persona: "You are Diana, a personal assistant.", ModelName: "test-model"}
 }
 
 // shellToolCall is one scripted shell tool call with JSON arguments.

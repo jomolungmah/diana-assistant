@@ -39,6 +39,9 @@ const DefaultMaxIters = 8
 type Agent struct {
 	// Model streams chat completions. Required.
 	Model Model
+	// ModelName is the model identifier sent as the request's model
+	// field on every chat request. Required; Run fails on an empty value.
+	ModelName string
 	// Registry holds the tools offered to the model. Required.
 	Registry *Registry
 	// Persona is the agent's identity text, included in every system prompt.
@@ -62,7 +65,14 @@ type Agent struct {
 //
 // Every delta streamed by the model is passed to onDelta (which may be
 // nil); an onDelta error aborts Run and is returned.
+//
+// An empty ModelName is an error: Run fails locally with a clear message
+// before touching the model, so a wiring regression cannot surface as a
+// server-side rejection of an empty model field.
 func (a *Agent) Run(ctx context.Context, userMessage string, onDelta func(model.Delta) error) (string, error) {
+	if a.ModelName == "" {
+		return "", fmt.Errorf("agent: ModelName is required")
+	}
 	snapshot := ""
 	if a.Snapshot != nil {
 		s, err := a.Snapshot()
@@ -82,6 +92,7 @@ func (a *Agent) Run(ctx context.Context, userMessage string, onDelta func(model.
 
 	for iter := 0; iter < maxIters; iter++ {
 		req := model.ChatRequest{
+			Model:    a.ModelName,
 			Messages: a.requestMessages(systemPrompt),
 			Tools:    a.toolDefs(),
 		}

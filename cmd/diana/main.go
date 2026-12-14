@@ -86,11 +86,13 @@ func run() error {
 	// exposes no such constructor — Agent is a struct of exported
 	// fields — so it is built literally here. The tier-1 snapshot func
 	// is memory.Store.Render, whose shape matches agent.Snapshot.
+	// ModelName is cfg.Model, which config.Load validates non-empty.
 	ag := &agent.Agent{
-		Model:    client,
-		Registry: reg,
-		Persona:  persona,
-		Snapshot: tier1.Render,
+		Model:     client,
+		ModelName: cfg.Model,
+		Registry:  reg,
+		Persona:   persona,
+		Snapshot:  tier1.Render,
 	}
 
 	repl := cli.NewREPL(lines, os.Stdout, ag)
