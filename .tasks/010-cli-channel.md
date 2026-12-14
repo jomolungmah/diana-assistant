@@ -1,7 +1,7 @@
 ---
 id: 10
 title: CLI channel (chat REPL, streaming, confirm prompts, main wiring)
-status: backlog
+status: verify
 deps: [2, 3, 6, 8, 9]
 assignee:
 created: 2026-12-14
@@ -11,6 +11,7 @@ evidence:
 ---
 
 ## Spec
+
 Implement `internal/cli` plus the real `cmd/diana/main.go` wiring: the v1 CLI-first channel (ARCHITECTURE.md decision 2). The API key flows from config (task 2, env-only) into the model client; safety rule (AGENTS.md, quote verbatim): "Never read, modify, or commit .env files, credentials, or secrets." — the CLI never prints, logs, or stores the key.
 
 - `internal/cli/repl.go`: `REPL` driven by injected stdin/stdout (testable without a TTY):
@@ -23,6 +24,7 @@ Implement `internal/cli` plus the real `cmd/diana/main.go` wiring: the v1 CLI-fi
 Files: `internal/cli/repl.go`, `internal/cli/repl_test.go`, `cmd/diana/main.go`.
 
 ## Acceptance criteria
+
 - [ ] `go test ./internal/cli` passes: REPL tests with in-memory stdin/stdout prove (a) `/quit` and `/exit` exit cleanly; (b) `/help` lists `/quit`, `/exit`, `/help`; (c) a user message is routed to the agent and streamed content appears in output (fake model); (d) confirm flow: answering `y` proceeds, answering `n` makes the shell tool return a denied error and the REPL keeps going; (e) stdin EOF exits cleanly.
 - [ ] `make build` exits 0.
 - [ ] Smoke: `XDG_CONFIG_HOME=/tmp/diana-smoke-cfg XDG_DATA_HOME=/tmp/diana-smoke-data DIANA_API_KEY=smoke sh -c "printf '/quit\n' | ./bin/diana"` exits 0.
@@ -30,4 +32,13 @@ Files: `internal/cli/repl.go`, `internal/cli/repl_test.go`, `cmd/diana/main.go`.
 - [ ] `go test ./...` passes repo-wide.
 
 ## Log
+
 - 2026-12-14: created by planner from v1 MVP decomposition (ARCHITECTURE.md: CLI-first chat REPL, streaming, confirmation prompts).
+- 2026-12-14: status backlog -> ready
+- 2026-12-14: status ready -> in_progress
+- 2026-12-14: deps done; backlog -> ready -> in_progress; reading spec, preparing builder dispatch
+- 2026-12-14: builder reported DONE (repl.go/repl_test.go 7 tests/main.go rewired; verbatim smoke exit 0, unset-key exit 1 w/ DIANA_API_KEY message; 5 deviations: struct-literal Agent (no agent.New in read-only agent pkg), no MkdirAll (config.Load creates dirs), chmod-based confirm test w/ file-mode proof, errors to injected writer, deferred tier2.Close); reviewer dispatched
+- 2026-12-14: status in_progress -> review
+- 2026-12-14: reviewer APPROVED (2 nits, 0 blockers; all 5 deviations verified sound — notably: agent pkg truly has no constructor, config.Load truly MkdirAlls data+workspace dirs, and the chmod-based confirm test is STRONGER proof than the spec's sudo example. Known limitation recorded (nit 1): bufio.Scanner 64KB default — a >64KB single input line exits the session with an error; out of spec, deferred. Nit 2 (weak 'yes'-path assertion) is compensated by the 0777 mode assertion — no action)
+- 2026-12-14: status review -> verify
+- 2026-12-14: verifier dispatched (reviewer had no shell; mechanical gates + smoke ACs + sudo-tier discrepancy check are on verifier)

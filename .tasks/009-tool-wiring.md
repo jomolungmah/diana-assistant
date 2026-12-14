@@ -1,13 +1,13 @@
 ---
 id: 9
 title: Tool wiring (memory, file, shell tools exposed as registry tools)
-status: verify
+status: done
 deps: [4, 5, 6, 7, 8]
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 383fdf1
+evidence: verifier PASSED: real-store round-trips assert on-disk bytes, traversal/marker-proven non-execution, all-nine-tools no-panic matrix, exactly nine registry names, race clean, no deps added
 ---
 
 ## Spec
@@ -47,3 +47,6 @@ Files: `internal/tools/memory.go`, `internal/tools/files.go`, `internal/tools/sh
 - 2026-12-14: reviewer APPROVED (0 findings; pre-classification proven safe: pure deterministic function, runner re-checks internally, no divergence possible; all 5 design decisions judged spec-consistent; note: verifier to run gofmt — table alignment may be unclean)
 - 2026-12-14: status review -> verify
 - 2026-12-14: verifier dispatched
+- 2026-12-14: verifier PASSED: 10 test funcs/~40 subtests, race clean, gofmt suspicion unfounded, scope + imports clean, spot checks confirmed
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 383fdf1; verify -> done
