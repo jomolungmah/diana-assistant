@@ -1,13 +1,13 @@
 ---
 id: 13
 title: Fullscreen TUI layout (alt-screen, pinned input, scroll, wrap)
-status: verify
+status: done
 deps: [12]
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 337a33c
+evidence: verifier PASSED: 26/26 tests, race stable, repo-wide green, deps byte-identical, Run() untouched, smoke ACs x2 no alt-screen leak, live pty alt-screen confirmed
 ---
 
 ## Spec
@@ -77,3 +77,6 @@ Safety (AGENTS.md, verbatim): "Never read, modify, or commit .env files, credent
 - 2026-12-14: review round 2 (delta) APPROVED, 0 findings: comment matches implemented semantics clause-by-clause, tui.go diff hunk-by-hunk comment-only (blob old-side unchanged); TestTranscriptCapWhileDetached drives production appendLine, pins all 4 invariants, detach real (offset>0, viewport mid-transcript unclamped), non-vacuity independently recomputed (no-bump -> pane 1957-1978 matches builder-reported failure), bump restored; test diff 418 insertions / 0 deletions vs HEAD (no 012/round-1 test touched); deferred findings 2/3 byte-identical to round 1; scope clean
 - 2026-12-14: status review -> verify
 - 2026-12-14: verifier dispatched: full mechanical gates (reviewer shell-denied go toolchain both rounds) + 26-test inventory vs ACs + git scope + deps/imports audit + smoke ACs x2 + optional pty check (informational)
+- 2026-12-14: verifier PASSED: 26/26 tui tests non-vacuous (AC a-f mapped, cap+scroll test included); race green tui+cmd; repo 11/11; lint+gofmt clean; CGO_ENABLED=0 static build; tidy no-op + go.mod/go.sum byte-identical to HEAD (md5 match); scope clean (only internal/tui x2; frozen pkgs + cli tests + cmd/diana untouched); test diff 418/0 additive; imports audited (no ultraviolet); zero API-key refs; Run() byte-identical (AltScreen via View field); smoke ACs verbatim x2 (fallback path, zero ESC bytes leaked); pty: real alt-screen enter/exit + status line + /quit exit 0
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 337a33c; verify -> done
