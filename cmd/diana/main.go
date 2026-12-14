@@ -1,7 +1,10 @@
-// Command diana is diana's v1 channel: the CLI-first chat REPL
-// (ARCHITECTURE.md decision 2). It loads configuration, wires the
-// model client, both memory tiers, the workspace filesystem and the
-// guarded shell into the agent's tool registry, and runs the REPL.
+// Command diana is diana's entry point. It loads configuration, wires
+// the model client, both memory tiers, the workspace filesystem and the
+// guarded shell into the agent's tool registry, then selects the
+// channel: the Bubble Tea v2 TUI (internal/tui) when both stdin and
+// stdout are terminals, otherwise the CLI-first chat REPL (internal/cli,
+// ARCHITECTURE.md decision 2), which keeps working unchanged for piped
+// stdin and redirected output.
 //
 // Safety (AGENTS.md, verbatim): "Never read, modify, or commit .env
 // files, credentials, or secrets." The API key is read from
@@ -26,6 +29,9 @@ import (
 	"diana/internal/shell"
 	"diana/internal/store"
 	"diana/internal/tools"
+	"diana/internal/tui"
+
+	"github.com/mattn/go-isatty"
 )
 
 // persona is diana's identity text, included in every system prompt.
@@ -38,8 +44,15 @@ func main() {
 	}
 }
 
-// run wires every component and runs the REPL. It returns nil on a
-// clean session exit (/quit, /exit or stdin EOF).
+// useTUI reports whether diana should run the TUI channel: both stdin
+// and stdout must be terminals. Anywhere else (piped stdin, redirected
+// output, ...) the line REPL runs unchanged.
+func useTUI(stdin, stdout *os.File) bool {
+	return isatty.IsTerminal(stdin.Fd()) && isatty.IsTerminal(stdout.Fd())
+}
+
+// run wires every component and runs the selected channel. It returns
+// nil on a clean session exit (/quit, /exit or stdin EOF).
 func run() error {
 	// config.Load resolves the XDG paths, validates the config,
 	// requires DIANA_API_KEY — its error already names the variable,
@@ -67,11 +80,23 @@ func run() error {
 	files := filetool.New(cfg.Workspace)
 	runner := &shell.Runner{WorkDir: cfg.Workspace}
 
-	// One line source shared by the REPL read loop and the confirm
-	// prompt, so a confirmation answer typed after a command request
-	// is read from the same stdin stream, in order.
-	lines := cli.NewLines(os.Stdin)
-	prompt := cli.NewConfirmPrompt(lines, os.Stdout)
+	// The confirmer is the only mode-dependent piece of wiring: the TUI
+	// answers shell confirmations through its key handling, the line
+	// REPL through a prompt on the shared stdin line source.
+	tuiMode := useTUI(os.Stdin, os.Stdout)
+	var tuiConfirmer *tui.Confirmer
+	var confirmer shell.Confirmer
+	var lines *cli.Lines
+	if tuiMode {
+		tuiConfirmer = tui.NewConfirmer()
+		confirmer = tuiConfirmer
+	} else {
+		// One line source shared by the REPL read loop and the confirm
+		// prompt, so a confirmation answer typed after a command request
+		// is read from the same stdin stream, in order.
+		lines = cli.NewLines(os.Stdin)
+		confirmer = cli.NewConfirmPrompt(lines, os.Stdout)
+	}
 
 	reg := agent.NewRegistry()
 	tools.RegisterAll(reg, tools.Deps{
@@ -79,7 +104,7 @@ func run() error {
 		Tier2:     tier2,
 		Files:     files,
 		Shell:     runner,
-		Confirmer: prompt,
+		Confirmer: confirmer,
 	})
 
 	// The spec calls this agent.New(persona, snapshot); internal/agent
@@ -95,6 +120,9 @@ func run() error {
 		Snapshot:  tier1.Render,
 	}
 
+	if tuiMode {
+		return tui.Run(context.Background(), ag, tuiConfirmer)
+	}
 	repl := cli.NewREPL(lines, os.Stdout, ag)
 	return repl.Run(context.Background())
 }

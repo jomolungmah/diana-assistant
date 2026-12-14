@@ -63,8 +63,8 @@ Three-tier command policy: allow / confirm / deny.
 
 ## Stack constraints
 
-- Go stdlib first; minimal dependencies. Pure-Go SQLite driver (e.g. modernc.org/sqlite),
-  no cgo — keeps static builds and cross-compilation trivial.
+- Go stdlib first; minimal dependencies. Pure-Go exceptions (no cgo): BurntSushi/toml (config),
+  modernc.org/sqlite (SQLite), Charm v2 stack (charm.land/bubbletea/v2 + lipgloss/v2, TUI).
 - gofmt-clean; unit tests for every package with logic.
 - Safety (AGENTS.md): never read, modify, or commit .env files, credentials, or secrets.
 
