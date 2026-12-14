@@ -1,13 +1,13 @@
 ---
 id: 4
 title: Tier-1 memory store (curated markdown, char-capped)
-status: review
+status: done
 deps: [1]
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 65fae49
+evidence: verifier PASSED: 14/14 tests, race clean, cap checks before disk touch, atomic temp+rename, t.TempDir only, no deps
 ---
 
 ## Spec
@@ -42,3 +42,8 @@ Files: `internal/memory/store.go`, `internal/memory/store_test.go`.
 - 2026-12-14: builder reported DONE (14 tests, race clean, 3 documented judgment calls); reviewer dispatched
 - 2026-12-14: reviewer APPROVED (0 findings; 3 notes: verifier must run tests, Patch-empty-old edge accepted, per-instance concurrency out of scope); verifier dispatched
 - 2026-12-14: status in_progress -> review
+- 2026-12-14: reviewer APPROVED; verifier PASSED 14/14 tests + race clean
+- 2026-12-14: status review -> verify
+- 2026-12-14: verifier PASSED: byte-identical cap rejection, boundary + rune tests, atomic rename + cleanup paths, stdlib-only, scope clean
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 65fae49; verify -> done
