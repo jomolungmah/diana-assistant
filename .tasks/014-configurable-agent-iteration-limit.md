@@ -1,13 +1,13 @@
 ---
 id: 14
 title: Configurable agent iteration limit ([agent] max_iters, default 8 -> 20)
-status: verify
+status: done
 deps: []
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 729980d
+evidence: verifier PASSED: all mechanical gates green + live endpoint wiring proof (max_iters=2 -> '(2 turns)'); deps byte-identical; frozen pkgs clean
 ---
 
 ## Spec
@@ -57,3 +57,6 @@ Safety (AGENTS.md, verbatim): "Never read, modify, or commit .env files, credent
 - 2026-12-14: review round 1 APPROVED, 0 findings — A-F closed: raw pass-through sole assignment config.go:87 + BurntSushi decode.go:298-341 nested decay verified vs module source; validation on raw value pre-default, style matches, -1 can't slip; tests non-vacuous (whole-struct comparison catches stray defaults, renamed agent test constant-driven at 20); agent diff = const line only, error string + zero-resolution byte-identical; main.go:121 single wiring site; scope confined to 5 files, no frozen refs, no new deps. Reviewer note (NOT a finding, lead accepted): config.go:28 doc calls Config 'fully resolved' while MaxIters is raw — spec pins doc edits to schema-shape only; inline comment at :85-86 documents pass-through; recorded as cosmetic known nit
 - 2026-12-14: status review -> verify
 - 2026-12-14: verifier dispatched: independent mechanical gates (reviewer shell-denied again) + grep proofs + smoke ACs x2 + optional live-endpoint wiring check (informational, cannot fail verdict)
+- 2026-12-14: verifier PASSED: config/agent verbose green (11 config subtests incl. 3 new max_iters cases; TestRunDefaultMaxItersApplied renamed+PASS; TestRunExceedsMaxIters untouched); race x3 pkgs; repo 11/11; lint+gofmt+CGO=0 build; tidy no-op, go.mod/go.sum md5-identical to HEAD; scope = exactly 5 files, all frozen pkgs clean; agent diff = const line only, error string byte-identical; single wiring site main.go:121; smoke ACs x2 verbatim; LIVE end-to-end: real endpoint + config max_iters=2 -> '(2 turns)' limit error (config->main->agent proven)
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 729980d; verify -> done. Known cosmetic nit recorded (reviewer non-finding, lead accepted): config.go:28 doc calls Config 'fully resolved' while MaxIters carries the raw validated value — spec-compliant, deferred
