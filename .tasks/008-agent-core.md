@@ -1,13 +1,13 @@
 ---
 id: 8
 title: Agent core (tool registry, prompt assembly, turn loop)
-status: verify
+status: done
 deps: [3]
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 2a6f742
+evidence: verifier PASSED: 12/12 tests incl. full AC matrix (prompt, single/multi tool turns, maxIters, unknown-tool + tool-error feedback, delta order), race clean, internal/model untouched, no deps added
 ---
 
 ## Spec
@@ -40,3 +40,6 @@ Files: `internal/agent/tool.go`, `internal/agent/prompt.go`, `internal/agent/age
 - 2026-12-14: reviewer APPROVED (0 findings; structural Model-interface satisfaction confirmed, wire format vs types.go verified, judgment call 2 — request.Tools population — judged wire-correct and spec-consistent)
 - 2026-12-14: status review -> verify
 - 2026-12-14: verifier dispatched (reviewer had no shell; mechanical gates are on verifier)
+- 2026-12-14: verifier PASSED: 12/12 tests, race clean, dep direction clean (model untouched), scope + stdlib-only confirmed, multi-call loop + wire shapes spot-checked
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 2a6f742; verify -> done

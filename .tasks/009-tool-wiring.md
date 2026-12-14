@@ -1,7 +1,7 @@
 ---
 id: 9
 title: Tool wiring (memory, file, shell tools exposed as registry tools)
-status: backlog
+status: verify
 deps: [4, 5, 6, 7, 8]
 assignee:
 created: 2026-12-14
@@ -11,6 +11,7 @@ evidence:
 ---
 
 ## Spec
+
 Implement `internal/tools`: adapters exposing the internal packages from tasks 4–7 as `agent.Tool` implementations (task 8's registry), per ARCHITECTURE.md v1 tool scope.
 
 - `memory.go`: `NewMemoryTools(tier1 *memory.Store, tier2 *store.Store)` returns tools:
@@ -27,6 +28,7 @@ Implement `internal/tools`: adapters exposing the internal packages from tasks 4
 Files: `internal/tools/memory.go`, `internal/tools/files.go`, `internal/tools/shell.go`, `internal/tools/tools_test.go`.
 
 ## Acceptance criteria
+
 - [ ] `go test ./internal/tools` passes.
 - [ ] Tests use real stores in `t.TempDir`: `memory_add` appends to the correct tier-1 file (assert file content); `memory_patch`/`memory_remove` round-trip; `memory_write` returns id ≥ 1 and `memory_search` for an inserted term returns that record.
 - [ ] File tools operate within a `t.TempDir` workspace; a traversal attempt (e.g. `../x`) returns an error, not a read/write outside the workspace.
@@ -35,4 +37,13 @@ Files: `internal/tools/memory.go`, `internal/tools/files.go`, `internal/tools/sh
 - [ ] A test asserts the registry ends up with exactly the nine tool names listed above.
 
 ## Log
+
 - 2026-12-14: created by planner from v1 MVP decomposition (ARCHITECTURE.md: small tool registry — memory, files, shell).
+- 2026-12-14: status backlog -> ready
+- 2026-12-14: status ready -> in_progress
+- 2026-12-14: dep done; backlog -> ready -> in_progress; reading spec, preparing builder dispatch
+- 2026-12-14: builder reported DONE (4 files, 10 test funcs/~40 subtests; design notes: Deps struct, Guard{}.Decide pre-classification for clear deny messages, optional-arg policy missing->default/invalid->error, memory_remove presence pre-check, empty body/content allowed); reviewer dispatched
+- 2026-12-14: status in_progress -> review
+- 2026-12-14: reviewer APPROVED (0 findings; pre-classification proven safe: pure deterministic function, runner re-checks internally, no divergence possible; all 5 design decisions judged spec-consistent; note: verifier to run gofmt — table alignment may be unclean)
+- 2026-12-14: status review -> verify
+- 2026-12-14: verifier dispatched
