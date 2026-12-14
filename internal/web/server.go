@@ -30,6 +30,7 @@ import (
 	"diana/internal/agent"
 	"diana/internal/memory"
 	"diana/internal/model"
+	"diana/internal/store"
 )
 
 // Defaults used when the [web] config section does not specify a
@@ -100,6 +101,12 @@ type Server struct {
 	// listens (runServe's guarantee). Nil until bound: GET /memory
 	// answers 503 — which is truthful.
 	memory *memory.Store
+	// tier2 is the tier-2 record store behind the read-only memory
+	// browser's records section (GET /memory, 020); set via BindTier2
+	// before the server listens (runServe's guarantee). Nil until
+	// bound: the browser serves BOTH tiers, so a half-bound server
+	// answers 503 — which is truthful.
+	tier2 *store.Store
 }
 
 // New builds a Server around ag listening on Addr(port, bind). The
@@ -129,6 +136,13 @@ func (s *Server) BindConfirmer(c *Confirmer) {
 // server answers 503, which is truthful.
 func (s *Server) BindMemory(m *memory.Store) {
 	s.memory = m
+}
+
+// BindTier2 wires the tier-2 record store t to this server for the
+// read-only memory browser's records section (GET /memory, 020).
+// runServe calls it once, BEFORE Listen — the BindMemory precedent.
+func (s *Server) BindTier2(t *store.Store) {
+	s.tier2 = t
 }
 
 // Serve serves ln until ctx is done, then shuts down gracefully:
@@ -168,7 +182,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 // spec): GET / serves the page, GET /static/* serves the vendored
 // assets, GET /events is the SSE stream, POST /chat starts a turn,
 // POST /confirm answers a pending shell confirmation, GET /memory
-// serves the tier-1 memory files (018).
+// serves the tier-1 memory files (018) and the tier-2 records
+// section (020).
 func (s *Server) handler() http.Handler {
 	staticFS, err := fs.Sub(embedFS, "static")
 	if err != nil {
@@ -292,28 +307,72 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// memoryRecordsLimit caps how many tier-2 records GET /memory returns
+// (the handler's List limit): single-user localhost, small store —
+// the cap bounds the payload (the defaultSearchLimit precedent in
+// internal/tools).
+const memoryRecordsLimit = 50
+
+// memoryExcerptMaxRunes caps the one-line body excerpt of each
+// record (020).
+const memoryExcerptMaxRunes = 120
+
+// memoryExcerpt flattens body onto one line and caps it at
+// memoryExcerptMaxRunes runes, marking truncation with an ellipsis.
+// It mirrors internal/tools/memory.go's excerpt() rule EXACTLY; the
+// rule is duplicated rather than shared because a shared package
+// would be a drive-by refactor (recorded limitation 4).
+func memoryExcerpt(body string) string {
+	flat := strings.Join(strings.Fields(body), " ")
+	runes := []rune(flat)
+	if len(runes) > memoryExcerptMaxRunes {
+		return string(runes[:memoryExcerptMaxRunes]) + "…"
+	}
+	return flat
+}
+
+// memoryRecord is one tier-2 record in the GET /memory payload. The
+// field order mirrors store.Record's (ID, Kind, Title) with Excerpt
+// in Body's place: the wire carries the one-line excerpt, not the
+// full body. NO omitempty anywhere: an empty excerpt marshals as ""
+// (the 018 rule).
+type memoryRecord struct {
+	ID      int64  `json:"id"`
+	Kind    string `json:"kind"`
+	Title   string `json:"title"`
+	Excerpt string `json:"excerpt"`
+}
+
 // memorySnapshot is the JSON body of GET /memory: the RAW contents
 // of the two tier-1 files (NOT memory.Store.Render's system-prompt
 // format), field names mirroring memory.Snapshot's fields and
-// marshalled in that declaration order (profile, then notes).
+// marshalled in that declaration order (profile, then notes), then
+// the tier-2 records section (020: appended at the END, preserving
+// the existing byte prefix — the 018 confirmPayload precedent).
 type memorySnapshot struct {
-	Profile string `json:"profile"`
-	Notes   string `json:"notes"`
+	Profile string         `json:"profile"`
+	Notes   string         `json:"notes"`
+	Records []memoryRecord `json:"records"`
 }
 
-// handleMemory serves the tier-1 memory browser (018): the raw
-// contents of profile.md and memory.md as JSON. The handler takes
-// ZERO user input — no query, no path, no body parameters — and the
-// memory package's FileID enum means there is no path-traversal
-// surface at all; it calls Load ONLY, never a write method (the
-// read-only browser). Unbound server (test-only — runServe binds
-// before Listen): 503, mirroring the confirmer's nil-case reasoning.
-// Load error (real I/O failure only — missing files are empty, not
-// errors): 500 with a fixed string — the path is near-unreachable
-// (config.Load creates the data dir itself) and no logging surface
-// exists to make detail actionable (recorded limitation 9).
+// handleMemory serves the read-only memory browser (018, 020): the
+// raw contents of profile.md and memory.md as JSON, plus the tier-2
+// records section — up to memoryRecordsLimit records, newest first,
+// each carrying a one-line memoryExcerpt of its body. The handler
+// takes ZERO user input — no query, no path, no body parameters —
+// and the memory package's FileID enum means there is no
+// path-traversal surface at all; it calls Load and List ONLY, never
+// a write or search method (the read-only browser — Search would
+// need a user query). A server with EITHER tier unbound (test-only —
+// runServe binds both before Listen) answers 503: the browser serves
+// both tiers, so a half-bound server is a wiring bug and 503 is
+// truthful. Load/List error (real I/O failure only — missing files
+// are empty, not errors): 500 with ONE fixed string for any memory
+// failure — the path is near-unreachable (config.Load creates the
+// data dir itself) and no logging surface exists to make detail
+// actionable (recorded limitation 9).
 func (s *Server) handleMemory(w http.ResponseWriter, _ *http.Request) {
-	if s.memory == nil {
+	if s.memory == nil || s.tier2 == nil {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		fmt.Fprint(w, "memory browser is unavailable")
@@ -326,10 +385,31 @@ func (s *Server) handleMemory(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, "memory browser failed to load")
 		return
 	}
-	b, err := json.Marshal(memorySnapshot{Profile: snap.Profile, Notes: snap.Notes})
+	// Tier-1 FIRST, tier-2 second: the one fixed 500 string covers
+	// ANY memory failure.
+	records, err := s.tier2.List(memoryRecordsLimit)
 	if err != nil {
-		// Unreachable: the payload carries string fields only
-		// (the encodeFrame precedent degrades rather than panics).
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Fprint(w, "memory browser failed to load")
+		return
+	}
+	// make guarantees non-nil, so zero records marshals as
+	// "records":[] regardless of List's return.
+	recs := make([]memoryRecord, 0, len(records))
+	for _, r := range records {
+		recs = append(recs, memoryRecord{
+			ID:      r.ID,
+			Kind:    r.Kind,
+			Title:   r.Title,
+			Excerpt: memoryExcerpt(r.Body),
+		})
+	}
+	b, err := json.Marshal(memorySnapshot{Profile: snap.Profile, Notes: snap.Notes, Records: recs})
+	if err != nil {
+		// Unreachable: the payload carries strings and integers
+		// only (the encodeFrame precedent degrades rather than
+		// panics).
 		b = []byte("null")
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

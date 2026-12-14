@@ -21,6 +21,7 @@ import (
 	"diana/internal/memory"
 	"diana/internal/model"
 	"diana/internal/shell"
+	"diana/internal/store"
 	"diana/internal/tools"
 )
 
@@ -1022,18 +1023,30 @@ func (m *markdownStubModel) Stream(ctx context.Context, req model.ChatRequest, o
 
 // newMemoryTestServer builds a Server with the tier-1 memory store
 // bound over a fresh t.TempDir() (the BindMemory additive pattern —
-// New's signature is unchanged) and starts it on a real httptest
-// listener, returning both the server and the store's directory so
-// tests can seed files (or leave the dir empty). The caller does not
-// close it: t.Cleanup does.
-func newMemoryTestServer(t *testing.T, stub agent.Model) (*httptest.Server, string) {
+// New's signature is unchanged) AND the tier-2 store opened beside
+// it (BindTier2, 020 — both-bound is the browser's rule), and starts
+// it on a real httptest listener, returning the server, the
+// tier-1 store's directory (tests can seed files, or leave the dir
+// empty) and the tier-2 store (tests can seed records). The caller
+// does not close it: t.Cleanup does.
+func newMemoryTestServer(t *testing.T, stub agent.Model) (*httptest.Server, string, *store.Store) {
 	t.Helper()
 	dir := t.TempDir()
 	srv := New(newTestAgent(stub), 0, "")
 	srv.BindMemory(memory.New(dir))
+	tier2, err := store.Open(filepath.Join(dir, "memory.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	srv.BindTier2(tier2)
+	t.Cleanup(func() {
+		if err := tier2.Close(); err != nil {
+			t.Errorf("tier2.Close: %v", err)
+		}
+	})
 	ts := httptest.NewServer(srv.handler())
 	t.Cleanup(ts.Close)
-	return ts, dir
+	return ts, dir, tier2
 }
 
 // TestRenderFrameAfterMarkdownTurn pins the 018 render e2e ordering:
@@ -1088,9 +1101,11 @@ func TestRenderSkipPlain(t *testing.T) {
 
 // TestMemoryEndpointOK: seeded tier-1 files are served verbatim — 200
 // with "application/json; charset=utf-8" and the body exactly
-// `{"profile":"alpha","notes":"beta"}` (field order: profile, notes).
+// `{"profile":"alpha","notes":"beta","records":[]}` (field order:
+// profile, notes, records — 020 appends the records section; an empty
+// tier-2 store marshals as `[]`, never `null`).
 func TestMemoryEndpointOK(t *testing.T) {
-	ts, dir := newMemoryTestServer(t, &stubModel{})
+	ts, dir, _ := newMemoryTestServer(t, &stubModel{})
 	if err := os.WriteFile(filepath.Join(dir, "profile.md"), []byte("alpha"), 0o644); err != nil {
 		t.Fatalf("seeding profile.md: %v", err)
 	}
@@ -1113,16 +1128,16 @@ func TestMemoryEndpointOK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading body: %v", err)
 	}
-	if string(body) != `{"profile":"alpha","notes":"beta"}` {
-		t.Errorf("body = %q, want %q", body, `{"profile":"alpha","notes":"beta"}`)
+	if string(body) != `{"profile":"alpha","notes":"beta","records":[]}` {
+		t.Errorf("body = %q, want %q", body, `{"profile":"alpha","notes":"beta","records":[]}`)
 	}
 }
 
 // TestMemoryEndpointMissing: an empty store dir is NOT an error — a
 // missing file contributes an empty string (memory.Load contract), so
-// the body is exactly `{"profile":"","notes":""}`.
+// the body is exactly `{"profile":"","notes":"","records":[]}`.
 func TestMemoryEndpointMissing(t *testing.T) {
-	ts, _ := newMemoryTestServer(t, &stubModel{})
+	ts, _, _ := newMemoryTestServer(t, &stubModel{})
 
 	resp, err := http.Get(ts.URL + "/memory")
 	if err != nil {
@@ -1136,8 +1151,8 @@ func TestMemoryEndpointMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading body: %v", err)
 	}
-	if string(body) != `{"profile":"","notes":""}` {
-		t.Errorf("body = %q, want %q", body, `{"profile":"","notes":""}`)
+	if string(body) != `{"profile":"","notes":"","records":[]}` {
+		t.Errorf("body = %q, want %q", body, `{"profile":"","notes":"","records":[]}`)
 	}
 }
 
@@ -1153,7 +1168,7 @@ func TestMemoryEndpointMissing(t *testing.T) {
 // body is the mux's, not the handler's; this test pins the actual
 // bytes.
 func TestMemoryEndpointMethod(t *testing.T) {
-	ts, _ := newMemoryTestServer(t, &stubModel{})
+	ts, _, _ := newMemoryTestServer(t, &stubModel{})
 
 	resp, err := http.Post(ts.URL+"/memory", "application/json", strings.NewReader(`{}`))
 	if err != nil {
@@ -1210,6 +1225,18 @@ func TestMemoryEndpointLoadError(t *testing.T) {
 	}
 	srv := New(newTestAgent(&stubModel{}), 0, "")
 	srv.BindMemory(memory.New(notADir))
+	// BindTier2 as well (020): the both-bound nil check must pass so
+	// the tier-1 ENOTDIR load error — not a 503 — is what fires.
+	tier2, err := store.Open(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	srv.BindTier2(tier2)
+	t.Cleanup(func() {
+		if err := tier2.Close(); err != nil {
+			t.Errorf("tier2.Close: %v", err)
+		}
+	})
 	ts := httptest.NewServer(srv.handler())
 	t.Cleanup(ts.Close)
 
@@ -1230,5 +1257,119 @@ func TestMemoryEndpointLoadError(t *testing.T) {
 	}
 	if string(body) != "memory browser failed to load" {
 		t.Errorf("body = %q, want %q", body, "memory browser failed to load")
+	}
+}
+
+// TestMemoryEndpointTier1OnlyBound: a server with BindMemory but NO
+// BindTier2 (half-bound — a wiring bug runServe cannot produce)
+// answers 503 with the fixed string: the browser serves BOTH tiers,
+// so one honest rule covers it (020).
+func TestMemoryEndpointTier1OnlyBound(t *testing.T) {
+	srv := New(newTestAgent(&stubModel{}), 0, "")
+	srv.BindMemory(memory.New(t.TempDir()))
+	ts := httptest.NewServer(srv.handler())
+	t.Cleanup(ts.Close)
+
+	resp, err := http.Get(ts.URL + "/memory")
+	if err != nil {
+		t.Fatalf("GET /memory: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("GET /memory (tier-1 only) = %d, want 503", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want %q", ct, "text/plain; charset=utf-8")
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	if string(body) != "memory browser is unavailable" {
+		t.Errorf("body = %q, want %q", body, "memory browser is unavailable")
+	}
+}
+
+// TestMemoryEndpointRecords: written tier-2 records ride along in
+// the records section — newest-first, whitespace flattened, the
+// 120-rune cap marked with an ellipsis (the 020 wire contract). The
+// expected truncated excerpt is built with strings.Repeat, not a
+// 120-char literal.
+func TestMemoryEndpointRecords(t *testing.T) {
+	ts, _, tier2 := newMemoryTestServer(t, &stubModel{})
+	if _, err := tier2.Write("fact", "Alpha fact", "alpha body"); err != nil {
+		t.Fatalf("Write fact: %v", err)
+	}
+	if _, err := tier2.Write("contact", "Beta contact", "beta\nbody  here"); err != nil {
+		t.Fatalf("Write contact: %v", err)
+	}
+	if _, err := tier2.Write("note", "Gamma note", strings.Repeat("x", 125)); err != nil {
+		t.Fatalf("Write note: %v", err)
+	}
+
+	resp, err := http.Get(ts.URL + "/memory")
+	if err != nil {
+		t.Fatalf("GET /memory: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /memory = %d, want 200", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	want := `{"profile":"","notes":"","records":[` +
+		`{"id":3,"kind":"note","title":"Gamma note","excerpt":"` + strings.Repeat("x", 120) + `…"},` +
+		`{"id":2,"kind":"contact","title":"Beta contact","excerpt":"beta body here"},` +
+		`{"id":1,"kind":"fact","title":"Alpha fact","excerpt":"alpha body"}]}`
+	if string(body) != want {
+		t.Errorf("body = %q, want %q", body, want)
+	}
+}
+
+// TestMemoryEndpointRecordsCap: 51 writes yield exactly 50 records
+// — memoryRecordsLimit — newest-first: ids 51 down to 2, the oldest
+// (id 1) cut by the cap. Pins the cap + id-DESC ordering end to end.
+func TestMemoryEndpointRecordsCap(t *testing.T) {
+	ts, _, tier2 := newMemoryTestServer(t, &stubModel{})
+	for i := range 51 {
+		if _, err := tier2.Write("note", "Capped record", "Repeated body."); err != nil {
+			t.Fatalf("Write %d: %v", i, err)
+		}
+	}
+
+	resp, err := http.Get(ts.URL + "/memory")
+	if err != nil {
+		t.Fatalf("GET /memory: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /memory = %d, want 200", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+	var parsed struct {
+		Records []memoryRecord `json:"records"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		t.Fatalf("decoding body: %v", err)
+	}
+	if len(parsed.Records) != 50 {
+		t.Fatalf("records = %d, want 50", len(parsed.Records))
+	}
+	if parsed.Records[0].ID != 51 {
+		t.Errorf("records[0].ID = %d, want 51", parsed.Records[0].ID)
+	}
+	if parsed.Records[49].ID != 2 {
+		t.Errorf("records[49].ID = %d, want 2", parsed.Records[49].ID)
+	}
+	for _, r := range parsed.Records {
+		if r.ID == 1 {
+			t.Errorf("records contain id 1, want the oldest record cut by the cap")
+			break
+		}
 	}
 }

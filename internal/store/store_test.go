@@ -266,3 +266,122 @@ func TestWriteSetsUTCRFC3339Timestamps(t *testing.T) {
 		}
 	}
 }
+
+// TestListEmpty proves List on a fresh store returns no error, zero
+// records and a NON-NIL slice — the contract the GET /memory wire
+// shape depends on (encoding/json renders a nil slice as `null` and
+// an empty slice as `[]`).
+func TestListEmpty(t *testing.T) {
+	s := newStore(t)
+
+	records, err := s.List(10)
+	if err != nil {
+		t.Fatalf("List on empty store: unexpected error: %v", err)
+	}
+	if len(records) != 0 {
+		t.Errorf("List on empty store returned %d records, want 0", len(records))
+	}
+	if records == nil {
+		t.Errorf("List on empty store returned a nil slice, want a non-nil empty slice")
+	}
+}
+
+// TestListOrdersNewestFirst proves List returns records newest-first
+// — id is the rowid, monotonic per Write, so ORDER BY id DESC ≡
+// newest-first — with every field intact (the TestWriteAndSearch
+// Record-equality precedent).
+func TestListOrdersNewestFirst(t *testing.T) {
+	s := newStore(t)
+
+	if _, err := s.Write("fact", "Alpha fact", "alpha body"); err != nil {
+		t.Fatalf("Write fact: %v", err)
+	}
+	if _, err := s.Write("contact", "Beta contact", "beta body"); err != nil {
+		t.Fatalf("Write contact: %v", err)
+	}
+	if _, err := s.Write("note", "Gamma note", "gamma body"); err != nil {
+		t.Fatalf("Write note: %v", err)
+	}
+
+	records, err := s.List(10)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(records) != 3 {
+		t.Fatalf("List returned %d records, want 3", len(records))
+	}
+	// ids strictly [3, 2, 1] — newest first.
+	wantIDs := [3]int64{3, 2, 1}
+	for i, want := range wantIDs {
+		if records[i].ID != want {
+			t.Errorf("records[%d].ID = %d, want %d", i, records[i].ID, want)
+		}
+	}
+	// Record struct equality against the written fields.
+	wants := [3]Record{
+		{ID: 3, Kind: "note", Title: "Gamma note", Body: "gamma body"},
+		{ID: 2, Kind: "contact", Title: "Beta contact", Body: "beta body"},
+		{ID: 1, Kind: "fact", Title: "Alpha fact", Body: "alpha body"},
+	}
+	for i, want := range wants {
+		if records[i] != want {
+			t.Errorf("records[%d] = %+v, want %+v", i, records[i], want)
+		}
+	}
+}
+
+// TestListRespectsLimit proves List caps the number of returned
+// records at limit, newest first.
+func TestListRespectsLimit(t *testing.T) {
+	s := newStore(t)
+
+	for i := range 3 {
+		title := "Planning meeting " + string(rune('a'+i))
+		if _, err := s.Write("note", title, "Notes from the planning meeting."); err != nil {
+			t.Fatalf("Write %d: %v", i, err)
+		}
+	}
+
+	records, err := s.List(2)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("List with limit 2 returned %d records, want 2", len(records))
+	}
+	if records[0].ID != 3 || records[1].ID != 2 {
+		t.Errorf("List with limit 2 returned ids [%d, %d], want [3, 2]", records[0].ID, records[1].ID)
+	}
+
+	records, err = s.List(10)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(records) != 3 {
+		t.Errorf("List with limit 10 returned %d records, want 3", len(records))
+	}
+}
+
+// TestListErrorAfterClose proves List on a closed store fails with
+// the "store: listing" wrap. The store is opened MANUALLY — not via
+// newStore, whose cleanup would double-close. The full message is
+// pinned: the database/sql closed-pool error is deterministic (the
+// strings package is deliberately NOT imported — the file's import
+// block is frozen), so an exact match is both possible and honest.
+func TestListErrorAfterClose(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	_, err = s.List(10)
+	if err == nil {
+		t.Fatalf("List after Close: unexpected success, want an error")
+	}
+	if got, want := err.Error(), "store: listing: sql: database is closed"; got != want {
+		t.Errorf("List after Close error = %q, want %q", got, want)
+	}
+}

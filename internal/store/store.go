@@ -139,6 +139,37 @@ func (s *Store) Search(query string, limit int) ([]Record, error) {
 	return records, nil
 }
 
+// List returns up to limit records, NEWEST FIRST. id is the INTEGER
+// PRIMARY KEY rowid, assigned monotonically by Write, so ORDER BY id
+// DESC is equivalent to newest-first; created_at is deliberately not
+// exposed (Record has no such field). The limit passes straight to
+// SQL LIMIT as a bound parameter — never interpolated — and is
+// validated by no caller (the Search precedent): the sole production
+// caller passes a fixed positive constant, so the negative-limit edge
+// is unreachable from the web surface. An empty result is a NON-NIL
+// empty slice: the wire contract needs `[]`, never `null`.
+func (s *Store) List(limit int) ([]Record, error) {
+	rows, err := s.db.Query(`
+		SELECT id, kind, title, body FROM memory ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: listing: %w", err)
+	}
+	defer rows.Close()
+
+	records := []Record{}
+	for rows.Next() {
+		var r Record
+		if err := rows.Scan(&r.ID, &r.Kind, &r.Title, &r.Body); err != nil {
+			return nil, fmt.Errorf("store: listing: scanning row: %w", err)
+		}
+		records = append(records, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: listing: %w", err)
+	}
+	return records, nil
+}
+
 // Close closes the underlying database.
 func (s *Store) Close() error {
 	if err := s.db.Close(); err != nil {

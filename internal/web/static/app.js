@@ -448,13 +448,17 @@
         if (
           !parsed ||
           typeof parsed.profile !== "string" ||
-          typeof parsed.notes !== "string"
+          typeof parsed.notes !== "string" ||
+          !Array.isArray(parsed.records)
         ) {
           showMemoryError("the memory request failed");
           return;
         }
+        // Panel block order pinned (020): profile.md, memory.md,
+        // then the records section.
         showMemoryFile("profile.md", parsed.profile);
         showMemoryFile("memory.md", parsed.notes);
+        showMemoryRecords(parsed.records);
       });
     }).catch(function () {
       // Fixed-string precedent (the confirm card's catch above).
@@ -483,8 +487,69 @@
     h3.textContent = name;
     div.appendChild(h3);
     var pre = document.createElement("pre");
-    pre.textContent = contents;
+    // Empty state (020): the EXACT string "(empty)" inside the
+    // existing pre element. Whitespace-only contents render
+    // verbatim (limitation 8).
+    pre.textContent = contents === "" ? "(empty)" : contents;
     div.appendChild(pre);
+    memoryPanel.appendChild(div);
+  }
+
+  // 020: the tier-2 records section — a div.memory-records with an
+  // "Records" heading, appended after the two file blocks. Server
+  // order is newest-first; the client does NO re-sorting. Every
+  // node is built with createElement and every string assigned via
+  // textContent (the file-wide rule carries).
+  function showMemoryRecords(records) {
+    var div = document.createElement("div");
+    div.className = "memory-records";
+    var h3 = document.createElement("h3");
+    h3.textContent = "Records";
+    div.appendChild(h3);
+    if (records.length === 0) {
+      var empty = document.createElement("p");
+      empty.className = "memory-empty";
+      empty.textContent = "(no records yet)";
+      div.appendChild(empty);
+      memoryPanel.appendChild(div);
+      return;
+    }
+    for (var i = 0; i < records.length; i++) {
+      var r = records[i];
+      // Defensive field guard (the 018 style): one malformed
+      // record fails the whole section rather than rendering junk.
+      if (
+        !r ||
+        typeof r.id !== "number" ||
+        typeof r.kind !== "string" ||
+        typeof r.title !== "string" ||
+        typeof r.excerpt !== "string"
+      ) {
+        showMemoryError("the memory request failed");
+        return;
+      }
+      // Field order mirrors the tool-result line (id/kind/title/
+      // body): meta, title, then the excerpt — the excerpt element
+      // is OMITTED when the excerpt is empty (an empty body is
+      // legal; the JSON always carries the field, the DOM does not
+      // carry the element).
+      var card = document.createElement("div");
+      card.className = "memory-record";
+      var meta = document.createElement("p");
+      meta.className = "memory-record-meta";
+      meta.textContent = "#" + r.id + " " + r.kind;
+      card.appendChild(meta);
+      var h4 = document.createElement("h4");
+      h4.textContent = r.title;
+      card.appendChild(h4);
+      if (r.excerpt !== "") {
+        var excerpt = document.createElement("p");
+        excerpt.className = "memory-record-excerpt";
+        excerpt.textContent = r.excerpt;
+        card.appendChild(excerpt);
+      }
+      div.appendChild(card);
+    }
     memoryPanel.appendChild(div);
   }
 

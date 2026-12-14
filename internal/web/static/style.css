@@ -337,3 +337,47 @@ header h1 {
   margin: 0;
   color: #f0b4bc;
 }
+
+/* 020: the tier-2 records section — a card per record echoing
+   .memory-file pre's treatment, plus the empty states. */
+
+.memory-records {
+  margin-bottom: 0.75rem;
+}
+
+.memory-records h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.9rem;
+}
+
+.memory-record {
+  margin-bottom: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: #1d1d26;
+  border: 1px solid #2a2a33;
+}
+
+.memory-record-meta {
+  margin: 0 0 0.15rem;
+  color: #9a9aa8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+}
+
+.memory-record h4 {
+  margin: 0 0 0.15rem;
+  font-size: 0.85rem;
+}
+
+.memory-record-excerpt {
+  margin: 0;
+  color: #9a9aa8;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.memory-empty {
+  margin: 0;
+  color: #9a9aa8;
+}

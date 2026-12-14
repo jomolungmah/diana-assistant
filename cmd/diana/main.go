@@ -135,7 +135,7 @@ func run() error {
 	}
 
 	if serveMode {
-		return runServe(cfg, ag, webConfirmer, tier1)
+		return runServe(cfg, ag, webConfirmer, tier1, tier2)
 	}
 
 	if tuiMode {
