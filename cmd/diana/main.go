@@ -118,6 +118,7 @@ func run() error {
 		Registry:  reg,
 		Persona:   persona,
 		Snapshot:  tier1.Render,
+		MaxIters:  cfg.MaxIters,
 	}
 
 	if tuiMode {

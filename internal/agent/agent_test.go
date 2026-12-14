@@ -248,7 +248,7 @@ func TestRunExceedsMaxIters(t *testing.T) {
 	}
 }
 
-func TestRunDefaultMaxItersIsEight(t *testing.T) {
+func TestRunDefaultMaxItersApplied(t *testing.T) {
 	tool := &fakeTool{name: "echo", result: "ok"}
 	fm := &fakeModel{responses: make([]fakeResponse, DefaultMaxIters+1)}
 	for i := range fm.responses {

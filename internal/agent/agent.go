@@ -24,7 +24,7 @@ type Model interface {
 }
 
 // DefaultMaxIters is the default cap on model turns per Run.
-const DefaultMaxIters = 8
+const DefaultMaxIters = 20
 
 // Agent runs the turn loop for one session. Its message history lives
 // in memory for the Agent's lifetime, so it persists across Run calls.

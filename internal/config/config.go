@@ -34,6 +34,7 @@ type Config struct {
 	BaseURL    string
 	Model      string
 	Workspace  string
+	MaxIters   int
 	DataDir    string
 	ConfigPath string
 	APIKey     string
@@ -42,9 +43,15 @@ type Config struct {
 // fileConfig mirrors the on-disk TOML schema. It deliberately omits the
 // API key: secrets come from the environment only.
 type fileConfig struct {
-	BaseURL   string `toml:"base_url"`
-	Model     string `toml:"model"`
-	Workspace string `toml:"workspace"`
+	BaseURL   string          `toml:"base_url"`
+	Model     string          `toml:"model"`
+	Workspace string          `toml:"workspace"`
+	Agent     fileAgentConfig `toml:"agent"`
+}
+
+// fileAgentConfig holds the settings under the [agent] TOML section.
+type fileAgentConfig struct {
+	MaxIters int `toml:"max_iters"`
 }
 
 // Load resolves the configuration: it reads the optional TOML file
@@ -75,6 +82,9 @@ func Load() (Config, error) {
 	if f.Workspace != "" {
 		cfg.Workspace = f.Workspace
 	}
+	// MaxIters passes through raw: zero (absent or explicit) means the
+	// agent-side DefaultMaxIters, which Agent.Run applies.
+	cfg.MaxIters = f.Agent.MaxIters
 
 	if err := validate(cfg); err != nil {
 		return Config{}, err
@@ -111,6 +121,9 @@ func validate(cfg Config) error {
 	}
 	if cfg.Model == "" {
 		return errors.New("model must not be empty")
+	}
+	if cfg.MaxIters < 0 {
+		return fmt.Errorf("max_iters %d must not be negative; 0 or omitting the key uses the default", cfg.MaxIters)
 	}
 	return nil
 }

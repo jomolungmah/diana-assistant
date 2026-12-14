@@ -1,0 +1,59 @@
+---
+id: 14
+title: Configurable agent iteration limit ([agent] max_iters, default 8 -> 20)
+status: verify
+deps: []
+assignee:
+created: 2026-12-14
+updated: 2026-12-14
+commit:
+evidence:
+---
+
+## Spec
+
+Bug fix: diana died mid-task with `error: agent: exceeded iteration limit (8 turns)` on a legitimate multi-step ops request (inspect folder -> git remote add -> add -> commit -> push -> verify). The turn budget is hardcoded: `internal/agent/agent.go:27` `const DefaultMaxIters = 8`, applied at agent.go:88-91 (`maxIters := a.MaxIters; if maxIters <= 0 { maxIters = DefaultMaxIters }`), and the limit error at agent.go:128 renders fine in the TUI already. The guardrail stays — it just becomes tunable and realistic.
+
+Verified current-state facts (read for this spec):
+- `internal/config/config.go`: `fileConfig` (:44-48) is a FLAT struct of top-level string keys with TOML tags (`base_url`, `model`, `workspace`); `Load` (:55-97) resolves defaults then overrides when non-empty (:66-77), then `validate(cfg)` (:101-116) checks the resolved values with `fmt.Errorf` messages that name the offending field, lowercase, no trailing punctuation (e.g. `base_url %q is not a valid URL: %w`, `model must not be empty`). `readFileConfig` (:120-133) treats a missing file as "use defaults" (zero value, no error). **No config template is ever written**: `Load` only MkdirAll's the data and workspace dirs (:89-94); it never materializes config.toml, and no *.md file (README/ARCHITECTURE.md) carries a config example — so there is no template or doc sample to update for the new key.
+- `cmd/diana/main.go:115-121` builds `agent.Agent` literally; task 011 wired `ModelName: cfg.Model` there (:117) — the exact precedent and same wiring point. `cmd/diana/main_test.go` only covers `useTUI`; `run()` is not unit-testable cheaply (it creates dirs, opens the tier-2 store, reads env), so the wiring line gets no unit test — verified by config+agent tests, grep, and review.
+- `internal/agent/agent_test.go`: `TestRunDefaultMaxItersIsEight` (:251-266) builds responses of length `DefaultMaxIters+1` and asserts `streamCalls == DefaultMaxIters` — constant-driven, so it stays green when the const changes, but its NAME becomes wrong ("IsEight") and must be renamed. `TestRunExceedsMaxIters` (:230-249) sets `ag.MaxIters = 2` explicitly — unaffected. No literal `8` turn count appears anywhere else (grep across repo). `internal/cli` and `internal/tui` contain zero `MaxIters` references — frozen packages are unaffected.
+- `internal/config/config_test.go`: table-driven `TestLoad` (:51-172) with `wantErr` substring expectations (:98, :104, :110) and a whole-`Config`-struct comparison (:153-163); env isolation via `t.Setenv`/`os.Unsetenv` helper (:18-24) and `t.TempDir()` XDG dirs (:122-126). Adding a `MaxIters` field to `Config` is compatible with the struct comparison: existing cases leave it zero, new cases extend the table.
+- `ARCHITECTURE.md:41-42` mentions config only generically ("single TOML file under XDG config; secrets via env vars only") — it does NOT enumerate the config schema or keys. Per the pinned scope rule, **ARCHITECTURE.md stays untouched**.
+
+Fix (design pinned by lead):
+1. Config shape — pinned `[agent]` section with an integer `max_iters` key. `fileConfig` gains a nested struct (`Agent fileAgentConfig \`toml:"agent"\`` with `MaxIters int \`toml:"max_iters"\``); BurntSushi/toml maps nested structs idiomatically. Justification vs the flat convention: the existing keys are flat top-level, but TOML freely mixes flat keys with a section, the section leaves room for future agent settings, and an absent section decays to the zero struct — `MaxIters == 0` — which is exactly the pinned absent-means-default semantics. No strong convention conflict, so the pinned shape stands.
+2. Semantics — key absent or 0 -> `DefaultMaxIters` (now 20), resolved agent-side exactly as today (agent.go:88-91, unchanged); mirrors `Agent.MaxIters` zero-means-default (agent.go:36-38, 53-54). Pinned detail: `Config.MaxIters` carries the RAW validated value and `Load` does NOT resolve 0 to 20 — resolving in config would force a config -> internal/agent import or a duplicated 20 constant; `Agent.Run` already applies the default, and main.go passes the value straight through. Negative value -> `config.Load` error from `validate(cfg)` whose message names `max_iters` and states that 0 (or omitting the key) uses the default; match the existing validate style (`fmt.Errorf`, lowercase, field named, no trailing punctuation).
+3. `internal/agent/agent.go:27`: `DefaultMaxIters` 8 -> 20. Doc comments on `DefaultMaxIters`/`MaxIters` do not mention the number and need no change; update the `Config`/`fileConfig` doc comments in config.go only where they describe the schema shape (they live in the same files, no extra file).
+4. Wiring — `cmd/diana/main.go`: add `MaxIters: cfg.MaxIters` to the `agent.Agent` struct literal (:115-121), task-011 precedent. No cmd/diana test (see above); main_test.go stays untouched.
+5. The limit error message stays verbatim (agent.go:128) — it already renders correctly in the TUI; no internal/tui change is expected or allowed.
+6. Files to touch (exactly 5): `internal/agent/agent.go` (const), `internal/agent/agent_test.go` (rename the stale test), `internal/config/config.go` (field + parse + validate), `internal/config/config_test.go` (new table cases), `cmd/diana/main.go` (wiring line). ARCHITECTURE.md: untouched (schema not documented there — verified above).
+7. Frozen (must stay git-clean): internal/cli (incl. tests), internal/model, internal/shell, internal/tools, internal/memory, internal/store, internal/filetool, internal/tui, cmd/diana/main_test.go, Makefile, AGENTS.md, .tasks/README.md, ARCHITECTURE.md.
+8. No new dependencies; go.mod/go.sum unchanged; `go mod tidy` no-op.
+
+Conventions: keep the diff scoped to the spec; no drive-by refactors. Builder never commits; lead commits. Tests never touch real $HOME (`t.Setenv`/`t.TempDir` only) — existing config_test pattern; new cases run inside the existing `TestLoad` table, which already isolates XDG dirs.
+
+Safety (AGENTS.md, verbatim): "Never read, modify, or commit .env files, credentials, or secrets." The API key remains env-only (DIANA_API_KEY); the new key is a plain integer and never carries secrets.
+
+## Acceptance criteria
+
+- [ ] Config tests (`go test ./internal/config`): `[agent]` + `max_iters = 12` parses to `cfg.MaxIters == 12`; key absent -> `cfg.MaxIters == 0`; explicit `max_iters = 0` -> 0; `max_iters = -1` -> `Load` error whose message contains `max_iters` (wantErr-substring style, matching existing cases); whole-struct `Config` comparison extended for the new field; all existing cases still pass unchanged in behavior.
+- [ ] Agent: `DefaultMaxIters == 20` (grep-provable in internal/agent/agent.go); `TestRunDefaultMaxItersIsEight` renamed so the name no longer says "Eight" (body unchanged, still proves zero-MaxIters runs exactly `DefaultMaxIters` turns); `TestRunExceedsMaxIters` (explicit MaxIters=2) untouched and green; the limit error string at agent.go:128 byte-identical.
+- [ ] Wiring: `cmd/diana/main.go` contains `MaxIters: cfg.MaxIters` in the `agent.Agent` literal; grep proves it is the only place the field is set outside tests; no new cmd/diana test required (run() not unit-testable cheaply).
+- [ ] Repo-wide `go test ./...` green (11 packages); `go test -race` green for internal/agent, internal/config, cmd/diana; `make lint` green; `gofmt -l .` empty; `CGO_ENABLED=0 make build` exits 0; `go mod tidy` leaves no further changes; go.mod and go.sum byte-identical to HEAD.
+- [ ] Verbatim smoke ACs (unchanged from tasks 012/013, load-bearing): `XDG_CONFIG_HOME=/tmp/diana-smoke-cfg XDG_DATA_HOME=/tmp/diana-smoke-data DIANA_API_KEY=smoke sh -c "printf '/quit\n' | ./bin/diana"` -> exit 0; `env -u DIANA_API_KEY XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) ./bin/diana < /dev/null` -> exit 1 with DIANA_API_KEY on stderr, stdout empty.
+- [ ] Frozen packages git-clean (`git status` shows changes only in the 5 files listed above); internal/tui untouched; ARCHITECTURE.md untouched; cmd/diana/main_test.go untouched.
+
+## Log
+
+- 2026-12-14: created by planner from requirement "make the iteration cap configurable via config.toml ([agent] max_iters) with validation and main.go wiring, and raise the default 8 -> 20, plus tests" — triggered by live failure `agent: exceeded iteration limit (8 turns)` on a legitimate multi-step git ops task in the TUI. Grounded by reading config.go (flat fileConfig :44-48, validate style :101-116, no config template written), agent.go (:27, :88-91, :128), main.go (:115-121, task-011 wiring precedent), agent_test.go (stale name TestRunDefaultMaxItersIsEight :251; TestRunExceedsMaxIters uses explicit 2, unaffected), config_test.go (table + whole-struct comparison), main_test.go (useTUI only), ARCHITECTURE.md (:41-42 generic mention only -> no doc touch). Pinned: [agent] max_iters section shape with nested-struct justification; raw-value pass-through (Load does not resolve 0->20; agent-side default unchanged); negative -> validate error naming max_iters; exactly 5 files; frozen list per lead.
+- 2026-12-14: status backlog -> ready
+- 2026-12-14: lead reviewed spec: raw-value pass-through (Load does not resolve 0->20; agent-side default unchanged) avoids config->agent import + constant duplication; nested [agent] struct decays to zero = pinned absent-means-default; 5-file scope exact per code-fact audit (no config template written, ARCHITECTURE.md schema-free, only stale test NAME hardcodes Eight); accepted
+- 2026-12-14: status ready -> in_progress
+- 2026-12-14: builder dispatched round 1 (fresh session; spec-file brief; gates: config/agent verbose tests, race x3 pkgs, repo 11/11, lint/gofmt/CGO=0, tidy no-op + deps byte-identical, 5-file scope, smoke ACs x2, grep proofs)
+- 2026-12-14: builder round 1 DONE: 5 files exactly as pinned — agent.go const 8->20 only line; test renamed TestRunDefaultMaxItersApplied (body unchanged); config.go nested fileAgentConfig + raw pass-through (no 0->20 in Load) + validate rejects negative naming max_iters; config_test wantMaxIters + 3 new cases (12 parses / explicit 0 / -1 errors), 8 existing cases unchanged; main.go one wiring line (gofmt two-space alignment noted). Gates: config+agent verbose PASS, race x3 pkgs ok, repo 11/11, lint+gofmt clean, CGO=0 build, tidy no-op + deps byte-identical, status = 5 files only, error string + zero-resolution byte-identical (diff = const line only), smoke ACs x2 verbatim pass. Deviations: none. Reviewer dispatched
+- 2026-12-14: status in_progress -> review
+- 2026-12-14: review round 1 dispatched (fresh session; focus: raw pass-through vs pinned semantics, validate style/message, test non-vacuity + table consistency, const-only agent diff, wiring uniqueness, 5-file scope)
+- 2026-12-14: review round 1 APPROVED, 0 findings — A-F closed: raw pass-through sole assignment config.go:87 + BurntSushi decode.go:298-341 nested decay verified vs module source; validation on raw value pre-default, style matches, -1 can't slip; tests non-vacuous (whole-struct comparison catches stray defaults, renamed agent test constant-driven at 20); agent diff = const line only, error string + zero-resolution byte-identical; main.go:121 single wiring site; scope confined to 5 files, no frozen refs, no new deps. Reviewer note (NOT a finding, lead accepted): config.go:28 doc calls Config 'fully resolved' while MaxIters is raw — spec pins doc edits to schema-shape only; inline comment at :85-86 documents pass-through; recorded as cosmetic known nit
+- 2026-12-14: status review -> verify
+- 2026-12-14: verifier dispatched: independent mechanical gates (reviewer shell-denied again) + grep proofs + smoke ACs x2 + optional live-endpoint wiring check (informational, cannot fail verdict)

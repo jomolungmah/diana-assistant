@@ -63,6 +63,9 @@ func TestLoad(t *testing.T) {
 		wantBaseURL   string
 		wantModel     string
 		wantWorkspace string
+		// wantMaxIters is the expected raw MaxIters value; the zero value
+		// covers "key absent or explicit 0".
+		wantMaxIters int
 		// wantErr is a substring the error must contain; "" means expect success.
 		wantErr string
 	}{
@@ -115,6 +118,23 @@ func TestLoad(t *testing.T) {
 			configTOML: "base_url = \"not a url\"\n",
 			wantErr:    "base_url",
 		},
+		{
+			name:         "agent max_iters parsed",
+			apiKey:       testAPIKey,
+			configTOML:   "[agent]\nmax_iters = 12\n",
+			wantMaxIters: 12,
+		},
+		{
+			name:       "explicit zero max_iters stays zero",
+			apiKey:     testAPIKey,
+			configTOML: "[agent]\nmax_iters = 0\n",
+		},
+		{
+			name:       "negative max_iters errors",
+			apiKey:     testAPIKey,
+			configTOML: "[agent]\nmax_iters = -1\n",
+			wantErr:    "max_iters",
+		},
 	}
 
 	for _, tt := range tests {
@@ -154,6 +174,7 @@ func TestLoad(t *testing.T) {
 				BaseURL:    orDefault(tt.wantBaseURL, defaultBaseURL),
 				Model:      orDefault(tt.wantModel, defaultModel),
 				Workspace:  orDefault(tt.wantWorkspace, filepath.Join(wantDataDir, "workspace")),
+				MaxIters:   tt.wantMaxIters,
 				DataDir:    wantDataDir,
 				ConfigPath: configPathFor(home, tt.xdgConfig),
 				APIKey:     tt.apiKey,
