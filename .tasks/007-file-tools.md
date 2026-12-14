@@ -1,13 +1,13 @@
 ---
 id: 7
 title: Workspace-scoped file tools with traversal protection
-status: in_progress
+status: done
 deps: [1]
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: d7f870f
+evidence: verifier PASSED: 11 tests incl. symlink/parent-escape matrix, root normalization fix, race clean, stdlib-only, no deps
 ---
 
 ## Spec
@@ -38,3 +38,9 @@ Files: `internal/filetool/fs.go`, `internal/filetool/fs_test.go`.
 - 2026-12-14: reviewer APPROVED (security walk-through clean; 2 nits). Lead orders fix round for nit 1: New() must Abs + best-effort EvalSymlinks the root (symlinked/relative workspace currently fails closed with confusing errors). Nit 2 (New('/') degeneracy) deferred as cosmetic. TOCTOU note consciously accepted: spec pins validate-then-operate, Go stdlib lacks openat-style primitives, fails closed
 - 2026-12-14: builder fix round dispatched (root normalization)
 - 2026-12-14: fix round DONE: normalizeRoot (Abs + best-effort EvalSymlinks, fallback) + TestNewSymlinkedRoot; all 11 tests green, lint clean; verifier dispatched
+- 2026-12-14: status in_progress -> review
+- 2026-12-14: reviewer APPROVED (security walk-through clean; 2 nits; nit 1 fixed in fix round, nit 2 deferred cosmetic; TOCTOU consciously accepted)
+- 2026-12-14: status review -> verify
+- 2026-12-14: verifier PASSED: 11 tests, race clean, scope + stdlib-only confirmed
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed d7f870f (1 review round + nit fix round); verify -> done
