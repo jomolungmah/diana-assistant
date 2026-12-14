@@ -1,13 +1,13 @@
 ---
 id: 6
 title: Shell guardrails (tokenizer, three-tier policy, runner)
-status: verify
+status: done
 deps: [1]
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: ffa62dd
+evidence: verifier PASSED: all 14 deny + 4 confirm AC lines verbatim, harmless deny probe + marker assertions, race clean, no deps added
 ---
 
 ## Spec
@@ -46,3 +46,6 @@ Files: `internal/shell/parse.go`, `internal/shell/guard.go`, `internal/shell/run
 - 2026-12-14: fix round DONE: TestRunnerDeny now uses harmless denied probe (echo .env + touch marker, asserts marker absent); chmod/chown confirm handles clustered flags (-Rv/-vR) + 4 new cases; all green
 - 2026-12-14: status review -> verify
 - 2026-12-14: verifier dispatched (fix mirrors reviewer suggestions; no second review round)
+- 2026-12-14: verifier PASSED: 14 test fns, verbatim AC lines, marker-based deny probe, clustered-flag cases, race clean, stdlib-only
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed ffa62dd (1 review round + nit fix round); verify -> done
