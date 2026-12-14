@@ -114,6 +114,64 @@ func TestBuildSystemPromptContainsPersonaSnapshotAndToolNames(t *testing.T) {
 	}
 }
 
+func TestBuildSystemPromptMemoryGuidance(t *testing.T) {
+	// wantGuidance is the test's OWN literal copy of the pinned guidance
+	// text (task 021), deliberately NOT a reference to prompt.go's
+	// memoryGuidance const: a const-referencing assertion is tautological
+	// and would not catch text drift (the 018 exact-strings-in-tests
+	// discipline).
+	wantGuidance := `You keep two tiers of memory.
+
+Tier 1 — always in context. Two curated files, shown in the sections below on every turn:
+- "profile" (profile.md): durable facts about the user — identity, preferences, ongoing projects, important dates.
+- "memory" (memory.md): your own working notes — observations, decisions, follow-ups.
+Edit them with memory_add (append text), memory_patch (replace the first occurrence of old text) and memory_remove (delete it). Correct a fact with memory_patch or memory_remove instead of appending a correction. Tier-1 facts never need searching — they are already in context.
+
+Tier 2 — a long-term store, NOT in context. Records with a kind, a title and an optional body, saved with memory_write. Recall them with memory_search: it matches keywords in titles and bodies and returns one line per match — id, kind, title and a short excerpt of the body. Search never shows a full body and no tool reads one back, so put the key point in the title and keep bodies focused.
+
+Use tier 1 for durable facts about the user and your own working notes. Use tier 2 for specific details worth recalling later — contacts, dates, references, one-off decisions.`
+
+	// Case 1: full snapshot, no registered tools - the five memory tool
+	// names appear ONLY via the guidance.
+	snapshot := "## User profile\nMagnus lives in Berlin.\n## Agent notes\nprefers tea."
+	got := BuildSystemPrompt("You are Diana.", snapshot, []Tool{})
+
+	if !strings.Contains(got, "## Memory\n\n"+wantGuidance) {
+		t.Fatalf("prompt does not contain \"## Memory\\n\\n\" followed byte-exact by the guidance:\n%s", got)
+	}
+
+	personaIdx := strings.Index(got, "You are Diana.")
+	guidanceIdx := strings.Index(got, wantGuidance)
+	snapshotIdx := strings.Index(got, "Magnus lives in Berlin.")
+	toolsIdx := strings.Index(got, "## Available tools")
+	if personaIdx < 0 || guidanceIdx < 0 || snapshotIdx < 0 || toolsIdx < 0 {
+		t.Fatalf("missing section (persona=%d guidance=%d snapshot=%d tools=%d):\n%s",
+			personaIdx, guidanceIdx, snapshotIdx, toolsIdx, got)
+	}
+	if !(personaIdx < guidanceIdx && guidanceIdx < snapshotIdx && snapshotIdx < toolsIdx) {
+		t.Errorf("want order persona < guidance < snapshot < tools, got indices %d/%d/%d/%d:\n%s",
+			personaIdx, guidanceIdx, snapshotIdx, toolsIdx, got)
+	}
+
+	for _, s := range []string{
+		"memory_add", "memory_patch", "memory_remove", "memory_write", "memory_search",
+		"profile.md", "memory.md", "NOT in context",
+	} {
+		if !strings.Contains(got, s) {
+			t.Errorf("prompt missing %q:\n%s", s, got)
+		}
+	}
+
+	// Case 2: empty snapshot - the guidance must STILL be present.
+	got = BuildSystemPrompt("You are Diana.", "", []Tool{})
+	if !strings.Contains(got, "## Memory\n\n"+wantGuidance) {
+		t.Fatalf("empty snapshot: guidance missing from prompt:\n%s", got)
+	}
+	if !strings.Contains(got, "## Available tools") {
+		t.Fatalf("empty snapshot: tools section missing from prompt:\n%s", got)
+	}
+}
+
 func TestRegistryRegisterToolsGet(t *testing.T) {
 	a := &fakeTool{name: "alpha"}
 	b := &fakeTool{name: "beta"}
