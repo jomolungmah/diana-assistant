@@ -1,13 +1,13 @@
 ---
 id: 15
 title: Memory-tool info lines in TUI and CLI (agent tool-use hook)
-status: verify
+status: done
 deps: []
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: 615e62f
+evidence: verifier PASSED: 59/59 tests AC-mapped non-vacuous, race stable, repo-wide green, deps byte-identical, existing test files untouched, smoke ACs x2, pty alt-screen clean
 ---
 
 ## Spec
@@ -93,3 +93,6 @@ Safety (AGENTS.md, verbatim): "Never read, modify, or commit .env files, credent
 - 2026-12-14: known limitations recorded: (1) CLI confirm-prompt glue edge (pre-existing, spec item 6, out of scope); (2) cli/tooluse_test.go:109 helper naming quirk; (3) file/shell tools silent by design — generic tool-activity display remains a future follow-up (hook is generic, follow-up = channel-filter change)
 - 2026-12-14: status review -> verify
 - 2026-12-14: verifier dispatched: reviewer shell-denied so ALL mechanical proof on verifier — clean-cache verbose inventory (agent 17 / tui 32 / cli 10) mapped to ACs, race x4 pkgs, repo 11/11, lint/gofmt/CGO=0, tidy no-op + deps md5, scope audit (10 files + five existing test files byte-identical + frozen clean), grep proofs, import audit, smoke ACs x2 verbatim, optional informational pty launch check (Run() body changed: bind call)
+- 2026-12-14: verifier PASSED: 59/59 top-level tests (agent 17, tui 32, cli 10) non-vacuous + AC-mapped (interleave exact 4-entry transcript; CLI exact output strings byte-exact; detached no-yank offset += info wrapped count; cap-while-detached trim oldest 'entry 01'; bridge unbound no-op + concurrent Handle); race x4 pkgs; repo 11/11; lint+gofmt+CGO=0 build; tidy no-op, go.mod/go.sum md5-identical to HEAD; scope = exactly 10 files, five existing test files diff EMPTY, frozen clean; 2 OnToolUse assignment sites (main.go:129/:133), Run signature unchanged, feedback strings :192/:196 intact; imports clean (+stdlib sync only), zero API-key refs; smoke ACs x2 verbatim (no alt-screen leak on fallback path); pty: 1x ESC[?1049h + 1x ESC[?1049l, clean quit with changed Run body
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed 615e62f; verify -> done
