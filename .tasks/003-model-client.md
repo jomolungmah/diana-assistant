@@ -1,13 +1,13 @@
 ---
 id: 3
 title: OpenAI-compatible model client (stdlib HTTP + SSE streaming)
-status: in_progress
+status: done
 deps: [1]
 assignee:
 created: 2026-12-14
 updated: 2026-12-14
-commit:
-evidence:
+commit: e4275c6
+evidence: verifier PASSED: 12/12 tests incl. truncation fix, race clean, stdlib-only, go.mod untouched, key never logged/printed
 ---
 
 ## Spec
@@ -36,3 +36,9 @@ Files: `internal/model/client.go`, `internal/model/stream.go`, `internal/model/t
 - 2026-12-14: builder reported DONE (9 tests + race-clean, stdlib-only confirmed, 4 notes for reviewer); reviewer dispatched
 - 2026-12-14: reviewer APPROVED (1 nit: EOF without [DONE] silently drops pending tool calls, stream.go:115-121); lead ordered minimal fix round before verify; verdict deviations (a)-(d) accepted
 - 2026-12-14: fix round DONE (sawDone flag, truncation error on EOF-with-pending, new test TestStreamTruncatedWithoutDoneErrors; race-clean); verifier dispatched
+- 2026-12-14: status in_progress -> review
+- 2026-12-14: reviewer APPROVED (1 nit: EOF-without-[DONE] dropped pending tool calls; fix round applied + tested); deviations (a)-(d) accepted
+- 2026-12-14: status review -> verify
+- 2026-12-14: verifier PASSED: 12/12 tests, race clean, stdlib-only imports, scope confirmed, key-safety grep clean
+- 2026-12-14: status verify -> done
+- 2026-12-14: committed e4275c6; verify -> done
