@@ -1,0 +1,133 @@
+/* diana web UI — hand-rolled stylesheet (zero third-party CSS). */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: #101014;
+  color: #e8e8ec;
+}
+
+main {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: 52rem;
+  width: 100%;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+header {
+  padding: 1rem 0 0.5rem;
+  border-bottom: 1px solid #2a2a33;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+#status {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 0.8rem;
+  color: #9a9aa8;
+  min-height: 1em;
+}
+
+/* The transcript grows; the composer stays pinned to the bottom. */
+#transcript {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem 0;
+}
+
+.bubble {
+  max-width: 85%;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bubble.user {
+  align-self: flex-end;
+  background: #2f4a6e;
+}
+
+.bubble.diana {
+  align-self: flex-start;
+  background: #1d1d26;
+  border: 1px solid #2a2a33;
+}
+
+.error-line {
+  align-self: flex-start;
+  max-width: 85%;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.75rem;
+  background: #3a1d22;
+  border: 1px solid #5c2b33;
+  color: #f0b4bc;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#chat-form {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.75rem 0 1rem;
+  border-top: 1px solid #2a2a33;
+}
+
+#chat-input {
+  flex: 1;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #2a2a33;
+  border-radius: 0.5rem;
+  background: #1d1d26;
+  color: #e8e8ec;
+  font: inherit;
+}
+
+#chat-input:focus {
+  outline: 2px solid #2f4a6e;
+  outline-offset: -1px;
+}
+
+#chat-input:disabled {
+  opacity: 0.5;
+}
+
+#chat-send {
+  padding: 0.6rem 1.25rem;
+  border: none;
+  border-radius: 0.5rem;
+  background: #2f4a6e;
+  color: #e8e8ec;
+  font: inherit;
+  cursor: pointer;
+}
+
+#chat-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#chat-send:not(:disabled):hover {
+  background: #3a5a85;
+}

@@ -66,6 +66,11 @@ func TestLoad(t *testing.T) {
 		// wantMaxIters is the expected raw MaxIters value; the zero value
 		// covers "key absent or explicit 0".
 		wantMaxIters int
+		// wantWebPort/wantWebBind are the expected RAW web values; the
+		// zero values cover "key absent" (web.Addr resolves the
+		// defaults next to its consumer).
+		wantWebPort int
+		wantWebBind string
 		// wantErr is a substring the error must contain; "" means expect success.
 		wantErr string
 	}{
@@ -135,6 +140,44 @@ func TestLoad(t *testing.T) {
 			configTOML: "[agent]\nmax_iters = -1\n",
 			wantErr:    "max_iters",
 		},
+		{
+			name:        "web port parsed",
+			apiKey:      testAPIKey,
+			configTOML:  "[web]\nport = 9000\n",
+			wantWebPort: 9000,
+		},
+		{
+			name:        "web bind parsed",
+			apiKey:      testAPIKey,
+			configTOML:  "[web]\nbind = \"0.0.0.0\"\n",
+			wantWebBind: "0.0.0.0",
+		},
+		{
+			name:       "web section absent passes zero values through",
+			apiKey:     testAPIKey,
+			configTOML: "model = \"diana-web\"\n",
+			wantModel:  "diana-web",
+		},
+		{
+			name:       "negative web port errors",
+			apiKey:     testAPIKey,
+			configTOML: "[web]\nport = -1\n",
+			wantErr:    "port",
+		},
+		{
+			name:       "web port over 65535 errors",
+			apiKey:     testAPIKey,
+			configTOML: "[web]\nport = 70000\n",
+			wantErr:    "port",
+		},
+		{
+			name:         "agent and web sections parse independently",
+			apiKey:       testAPIKey,
+			configTOML:   "[agent]\nmax_iters = 5\n[web]\nport = 9001\nbind = \"127.0.0.2\"\n",
+			wantMaxIters: 5,
+			wantWebPort:  9001,
+			wantWebBind:  "127.0.0.2",
+		},
 	}
 
 	for _, tt := range tests {
@@ -175,6 +218,8 @@ func TestLoad(t *testing.T) {
 				Model:      orDefault(tt.wantModel, defaultModel),
 				Workspace:  orDefault(tt.wantWorkspace, filepath.Join(wantDataDir, "workspace")),
 				MaxIters:   tt.wantMaxIters,
+				WebPort:    tt.wantWebPort,
+				WebBind:    tt.wantWebBind,
 				DataDir:    wantDataDir,
 				ConfigPath: configPathFor(home, tt.xdgConfig),
 				APIKey:     tt.apiKey,

@@ -35,6 +35,8 @@ type Config struct {
 	Model      string
 	Workspace  string
 	MaxIters   int
+	WebPort    int
+	WebBind    string
 	DataDir    string
 	ConfigPath string
 	APIKey     string
@@ -47,11 +49,18 @@ type fileConfig struct {
 	Model     string          `toml:"model"`
 	Workspace string          `toml:"workspace"`
 	Agent     fileAgentConfig `toml:"agent"`
+	Web       fileWebConfig   `toml:"web"`
 }
 
 // fileAgentConfig holds the settings under the [agent] TOML section.
 type fileAgentConfig struct {
 	MaxIters int `toml:"max_iters"`
+}
+
+// fileWebConfig holds the settings under the [web] TOML section.
+type fileWebConfig struct {
+	Port int    `toml:"port"`
+	Bind string `toml:"bind"`
 }
 
 // Load resolves the configuration: it reads the optional TOML file
@@ -85,6 +94,12 @@ func Load() (Config, error) {
 	// MaxIters passes through raw: zero (absent or explicit) means the
 	// agent-side DefaultMaxIters, which Agent.Run applies.
 	cfg.MaxIters = f.Agent.MaxIters
+	// WebPort/WebBind pass through raw, mirroring MaxIters: zero/""
+	// (absent or explicit) means web.DefaultPort / web.DefaultBind,
+	// which web.Addr resolves next to their consumer. Bind is not
+	// validated here: a malformed bind fails fast at Listen.
+	cfg.WebPort = f.Web.Port
+	cfg.WebBind = f.Web.Bind
 
 	if err := validate(cfg); err != nil {
 		return Config{}, err
@@ -124,6 +139,12 @@ func validate(cfg Config) error {
 	}
 	if cfg.MaxIters < 0 {
 		return fmt.Errorf("max_iters %d must not be negative; 0 or omitting the key uses the default", cfg.MaxIters)
+	}
+	if cfg.WebPort < 0 {
+		return fmt.Errorf("port %d must not be negative; 0 or omitting the key uses the default", cfg.WebPort)
+	}
+	if cfg.WebPort > 65535 {
+		return fmt.Errorf("port %d must be at most 65535", cfg.WebPort)
 	}
 	return nil
 }

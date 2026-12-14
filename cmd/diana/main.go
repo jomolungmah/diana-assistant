@@ -84,13 +84,18 @@ func run() error {
 	// pieces of wiring: the TUI answers shell confirmations through its
 	// key handling and receives memory-tool events through its bridge;
 	// the line REPL through a prompt on the shared stdin line source
-	// and a direct OnToolUse assignment (below).
+	// and a direct OnToolUse assignment (below). The web server (serve
+	// mode) has no confirm UI yet (017 scope), so its confirmer denies
+	// every confirm-tier command honestly.
+	serveMode := serveRequested(os.Args)
 	tuiMode := useTUI(os.Stdin, os.Stdout)
 	var tuiConfirmer *tui.Confirmer
 	var tuiToolUse *tui.ToolUseBridge
 	var confirmer shell.Confirmer
 	var lines *cli.Lines
-	if tuiMode {
+	if serveMode {
+		confirmer = denyConfirmer{}
+	} else if tuiMode {
 		tuiConfirmer = tui.NewConfirmer()
 		confirmer = tuiConfirmer
 		tuiToolUse = tui.NewToolUseBridge()
@@ -123,6 +128,10 @@ func run() error {
 		Persona:   persona,
 		Snapshot:  tier1.Render,
 		MaxIters:  cfg.MaxIters,
+	}
+
+	if serveMode {
+		return runServe(cfg, ag)
 	}
 
 	if tuiMode {

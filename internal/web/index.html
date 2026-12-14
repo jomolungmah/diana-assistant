@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>diana</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>diana</h1>
+      <p id="status" role="status">connecting…</p>
+    </header>
+    <section id="transcript" aria-live="polite"></section>
+    <form id="chat-form" hx-post="/chat" hx-swap="none">
+      <input id="chat-input" name="message" type="text" autocomplete="off"
+             placeholder="Message diana…" disabled>
+      <button id="chat-send" type="submit" disabled>Send</button>
+    </form>
+  </main>
+  <script src="/static/htmx.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
